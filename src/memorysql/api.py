@@ -11,11 +11,11 @@ Phase 2.5 review and Phase 3 signature locking.
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any
 from uuid import UUID
 
-from memorysql.types import MemoryType, RetrievalMode
+from memorysql.types import Memory, MemoryType, RetrievalMode
 
 # Default hybrid weights — exposed as `retrieve()` parameters per iter 2
 # resolution (architecture-iteration log iter 2 change #4). Recorded as
@@ -54,8 +54,8 @@ def retrieve(
     memory_type: MemoryType | None = None,
     semantic_weight: float = DEFAULT_SEMANTIC_WEIGHT,
     recency_weight: float = DEFAULT_RECENCY_WEIGHT,
-) -> list[dict[str, Any]]:
-    """Retrieve top-K memories for `query` under `mode`; returns dict rows."""
+) -> list[Memory]:
+    """Retrieve top-K memories for `query` under `mode`; returns typed Memory rows."""
     raise NotImplementedError("Phase 4 build")
 
 
@@ -65,7 +65,7 @@ def consolidate(user_id: UUID) -> list[UUID]:
 
 
 def touch(memory_id: UUID) -> None:
-    """Set `memories.last_accessed_at = NOW()` for the given id."""
+    """Set `last_accessed_at = NOW()` and increment `access_count` for the given id."""
     raise NotImplementedError("Phase 4 build")
 
 
@@ -84,12 +84,12 @@ def end_session(session_id: UUID) -> None:
 class _Turn:
     """Yielded inside `with memory.turn(...) as turn:`.
 
-    Exposes `turn.context` (the retrieved memories formatted for prompt
-    injection) and `turn.record_assistant_response(text)` (writes the
-    assistant message on `__exit__`).
+    Exposes `turn.context` (retrieved memories for prompt injection) and
+    `turn.record_assistant_response(text)` (writes the assistant message
+    on `__exit__`).
     """
 
-    context: list[dict[str, Any]]
+    context: list[Memory]
 
     def record_assistant_response(self, content: str) -> None:
         """Stage the assistant turn to be written on context exit."""
@@ -104,7 +104,7 @@ def turn(
     *,
     top_k: int = 5,
     mode: RetrievalMode = RetrievalMode.HYBRID,
-):  # type: ignore[no-untyped-def]
+) -> Iterator[_Turn]:
     """Context manager: retrieve on enter, write user + assistant turns on exit."""
     raise NotImplementedError("Phase 4 build")
-    # `yield _Turn(...)` happens inside the Phase 4 implementation.
+    yield  # pragma: no cover — structural placeholder; Phase 4 yields _Turn(...)
