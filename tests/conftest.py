@@ -12,22 +12,50 @@ test-fixture concern, not a production concern.
 
 from __future__ import annotations
 
+import functools
+import hashlib
+import math
 import os
+import random
 from collections.abc import Iterator
 from typing import Any
+from uuid import UUID
 
 import pytest
 
-# Phase 4 will use `functools.lru_cache` here to wrap the embedder's
-# `embed()` method. The import is deliberately omitted from Phase 2 so
-# `ruff --select F401` stays clean against unused imports in stubs.
+
+# ---------------------------------------------------------------------------
+# MockEmbedder — deterministic, zero-dependency embedder for tests that do
+# not need a real Mistral round-trip. Same text always yields the same vector
+# and vectors are L2-normalised, so cosine similarity behaves correctly.
+# ---------------------------------------------------------------------------
+
+class MockEmbedder:
+    """Deterministic 1024-dim embedder for tests. No API calls."""
+
+    dim: int = 1024
+    name: str = "mock-embedder"
+
+    def embed(self, text: str) -> list[float]:
+        seed = int(hashlib.md5(text.encode()).hexdigest(), 16) % (2**32)
+        rng = random.Random(seed)
+        vec = [rng.gauss(0, 1) for _ in range(self.dim)]
+        norm = math.sqrt(sum(x * x for x in vec))
+        return [x / norm for x in vec]
+
+
+# ---------------------------------------------------------------------------
+# Mock embedder fixture — for tests that don't need real Mistral embeddings.
+# ---------------------------------------------------------------------------
+
+@pytest.fixture()
+def mock_embedder() -> MockEmbedder:
+    return MockEmbedder()
 
 
 # ---------------------------------------------------------------------------
 # Embedder fixture — Mistral wrapped in lru_cache for repeated test inputs.
 # ---------------------------------------------------------------------------
-# Phase 4 fills in the body. Skips cleanly if MISTRAL_API_KEY is unset, per
-# plan §4.
 
 @pytest.fixture(scope="session")
 def cached_embedder() -> Any:
@@ -41,13 +69,11 @@ def cached_embedder() -> Any:
     if not os.environ.get("MISTRAL_API_KEY"):
         pytest.skip("MISTRAL_API_KEY not set — embedder-backed tests skipped.")
 
-    # Phase 4 implementation:
-    #   import functools
-    #   from memorysql.embedder import MistralEmbedder
-    #   embedder = MistralEmbedder()
-    #   embedder.embed = functools.lru_cache(maxsize=512)(embedder.embed)
-    #   return embedder
-    raise NotImplementedError("Phase 4 build — `MistralEmbedder.embed()` not yet implemented.")
+    from memorysql.embedder import MistralEmbedder
+
+    embedder = MistralEmbedder()
+    embedder.embed = functools.lru_cache(maxsize=512)(embedder.embed)
+    return embedder
 
 
 # ---------------------------------------------------------------------------
@@ -57,8 +83,16 @@ def cached_embedder() -> Any:
 @pytest.fixture(scope="session")
 def db_connection() -> Iterator[Any]:
     """A psycopg connection to the test Postgres (DSN from `MEMORYSQL_TEST_DSN`)."""
-    pytest.skip("Phase 4 build — `db_connection` fixture not yet implemented.")
-    yield None  # pragma: no cover  -- structural placeholder; never reached
+    dsn = os.environ.get("MEMORYSQL_TEST_DSN")
+    if not dsn:
+        pytest.skip("MEMORYSQL_TEST_DSN not set — database tests skipped.")
+
+    from memorysql.db import apply_migrations, get_connection
+
+    conn = get_connection(dsn)
+    apply_migrations(conn)
+    yield conn
+    conn.close()
 
 
 @pytest.fixture(autouse=False)
@@ -68,5 +102,45 @@ def clean_db(db_connection: Any) -> Iterator[None]:
     Marked `autouse=False` — opt-in per test. Tests that need persistence
     across a session opt in explicitly; isolation is the default.
     """
-    pytest.skip("Phase 4 build — `clean_db` fixture not yet implemented.")
-    yield None  # pragma: no cover
+    yield
+    with db_connection.cursor() as cur:
+        cur.execute(
+            "TRUNCATE TABLE deleted_memories, memories, messages, sessions RESTART IDENTITY CASCADE"
+        )
+    db_connection.commit()
+
+
+# ---------------------------------------------------------------------------
+# Configured-DB fixture — wires the public API to the test DB + MockEmbedder.
+# Most integration tests use this so they can exercise the full surface
+# without needing a Mistral API key.
+# ---------------------------------------------------------------------------
+
+@pytest.fixture()
+def configured_db(db_connection: Any, clean_db: None) -> Iterator[None]:
+    """Configure `memorysql` against the test DB with a `MockEmbedder`."""
+    import memorysql
+
+    memorysql.configure(
+        dsn=os.environ["MEMORYSQL_TEST_DSN"],
+        embedder=MockEmbedder(),
+    )
+    yield
+
+
+# ---------------------------------------------------------------------------
+# Test identity fixtures — stable user UUID and a freshly-created session.
+# ---------------------------------------------------------------------------
+
+@pytest.fixture()
+def test_user_id() -> UUID:
+    return UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+
+
+@pytest.fixture()
+def test_session_id(configured_db: None, test_user_id: UUID) -> UUID:
+    from memorysql import api
+    from memorysql.core import IngestService
+
+    svc = IngestService(api._conn, api._embedder)
+    return svc.insert_session(test_user_id)
