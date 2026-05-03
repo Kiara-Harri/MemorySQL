@@ -97,11 +97,14 @@ CREATE TABLE messages (
 -- evicted parent is removed, sources survive as independent rows rather
 -- than cascade-die.
 --
--- `consolidated_from_ids UUID[]` is deliberately denormalised — Postgres
--- arrays cannot carry per-element FK constraints, but the alternative
--- (a join table) would force a join on every Demo 2 Act 3 verification
--- query. The rebuttal is recorded in er-diagram.md §1 for the Phase 2.5
--- reviewer.
+-- `consolidated_from_ids UUID[]` is a deliberate 1NF deviation (see inline
+-- column comment). Phase 2.5 review accepted it; full rationale is inline.
+--
+-- `embedding_model TEXT NOT NULL` is application-enforced, not DB-enforced.
+-- The domain FD `embedding → embedding_model` (a vector was produced by
+-- exactly one model) is real but unrepresentable as a Postgres constraint.
+-- The ingest service stamps this value from `Embedder.name` at write time;
+-- a future re-embed migration script reads it to detect stale vectors.
 
 CREATE TABLE memories (
     id                      UUID PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -117,6 +120,14 @@ CREATE TABLE memories (
     consolidated_into_id    UUID NULL
                             REFERENCES memories (id) ON DELETE SET NULL,
     consolidated_from_ids   UUID[] NULL,
+    -- ^ DESIGN NOTE (Phase 2.5 review): UUID[] is a deliberate 1NF deviation.
+    -- The normalised form is a junction table (consolidated_id, source_id).
+    -- Array retained because: (a) written ONCE at consolidation time and
+    -- never updated — so no update/deletion anomaly surface exists in
+    -- practice; (b) `deleted_memories` is a structural mirror — a junction
+    -- table would require a parallel audit table and a three-statement
+    -- eviction transaction, adding complexity to the hottest write path.
+    -- If consolidation ever becomes mutable, migrate to a junction table.
     confidence              INTEGER NOT NULL DEFAULT 1
                             CHECK (confidence >= 1)
 );
@@ -138,6 +149,13 @@ CREATE TABLE memories (
 -- `consolidated_into_id` is mirrored as a plain UUID (no FK) because the
 -- parent may also have been moved into this table; an FK would block
 -- legitimate eviction sequences.
+--
+-- `deletion_reason` is constrained to the three v1 values. To add a v2
+-- value, extend the CHECK with an additive migration — one ALTER TABLE.
+-- NOT an enum because CHECK is more readable in the migration and simpler
+-- to extend inside a transaction (ALTER TYPE ADD VALUE is non-transactional
+-- before Postgres 12; we are on Postgres 16 but the CHECK pattern remains
+-- clearer for a controlled-vocabulary column whose values live in app code).
 
 CREATE TABLE deleted_memories (
     id                      UUID PRIMARY KEY,
@@ -151,9 +169,16 @@ CREATE TABLE deleted_memories (
     access_count            INTEGER NOT NULL,
     consolidated_into_id    UUID NULL,
     consolidated_from_ids   UUID[] NULL,
+    -- ^ same write-once 1NF deviation as memories.consolidated_from_ids;
+    -- mirrored as-is on eviction. See inline note in memories table above.
     confidence              INTEGER NOT NULL,
     deleted_at              TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     deletion_reason         TEXT NOT NULL
+                            CHECK (deletion_reason IN (
+                                'eviction',
+                                'user_request',
+                                'consolidation_cleanup'
+                            ))
 );
 
 
