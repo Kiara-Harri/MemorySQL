@@ -5,7 +5,7 @@
 # -----------------------------------------------------------------------------
 # Task spec files — canonical plan docs are not source artefacts
 # -----------------------------------------------------------------------------
-agent-memory-postgres-plan.md
+docs/agent-memory-postgres-plan.md
 
 # -----------------------------------------------------------------------------
 # Machine-specific Claude Code permissions — not shared across machines
