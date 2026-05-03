@@ -19,7 +19,10 @@ speculative. A test-layer cache lives in `tests/conftest.py` instead.
 
 from __future__ import annotations
 
+import os
 from typing import Protocol, runtime_checkable
+
+from memorysql.exceptions import EmbedderError
 
 
 @runtime_checkable
@@ -57,8 +60,25 @@ class MistralEmbedder:
 
     def __init__(self, api_key: str | None = None) -> None:
         """Construct the embedder; api_key=None falls back to MISTRAL_API_KEY."""
-        raise NotImplementedError("Phase 4 build")
+        if api_key is None:
+            api_key = os.environ.get("MISTRAL_API_KEY")
+        if api_key is None:
+            raise EmbedderError(
+                "MistralEmbedder requires an api_key argument or the "
+                "MISTRAL_API_KEY environment variable to be set."
+            )
+
+        from mistralai import Mistral
+
+        self._client = Mistral(api_key=api_key)
 
     def embed(self, text: str) -> list[float]:
         """Embed a single string via the Mistral embeddings API."""
-        raise NotImplementedError("Phase 4 build")
+        try:
+            response = self._client.embeddings.create(
+                model=self.name,
+                inputs=[text],
+            )
+            return response.data[0].embedding
+        except Exception as e:
+            raise EmbedderError(f"Mistral embed failed: {e}") from e

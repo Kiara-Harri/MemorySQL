@@ -18,6 +18,7 @@ around it.
 from memorysql.api import (
     add_memory,
     add_message,
+    configure,
     consolidate,
     end_session,
     retrieve,
@@ -26,6 +27,7 @@ from memorysql.api import (
 )
 
 __all__ = [
+    "configure",
     "add_message",
     "add_memory",
     "retrieve",

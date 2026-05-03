@@ -165,12 +165,12 @@ Plain callable functions — no scheduling, no transport. Callers invoke these e
 #### `workers.consolidate`
 
 ```python
-def consolidate(user_id: UUID) -> list[UUID]
+def consolidate(user_id: UUID, *, llm_verify: Callable[[str], bool] | None = None) -> list[UUID]
 ```
 
 Cluster near-duplicate episodics for `user_id` and write merged semantic memories. Returns the ids of the new memories written.
 
-Pairwise comparison is bounded by `user_id` — O(m²) per user, not O(n²) global. For clusters of size ≥ 3, a user-supplied LLM callable confirms the cluster expresses a single underlying claim before the consolidation write. The user must inject the LLM callable at construction / call time (no LLM SDK inside MemorySQL).
+Pairwise comparison is bounded by `user_id` — O(m²) per user, not O(n²) global. For clusters of size ≥ 3, `llm_verify` (if provided) is called with the combined cluster content — return `False` to reject the cluster. When `llm_verify=None`, all clusters are accepted without verification.
 
 ---
 
@@ -189,10 +189,10 @@ Stale: `last_accessed_at IS NULL AND created_at < NOW() - $threshold`. Each move
 #### `workers.summarize`
 
 ```python
-def summarize(session_id: UUID) -> str
+def summarize(session_id: UUID, llm: Callable[[str], str]) -> str
 ```
 
-Roll the session's messages into a text summary and write it to `sessions.summary`. Returns the summary string written. Requires a user-supplied LLM callable.
+Roll the session's messages into a text summary and write it to `sessions.summary`. Returns the summary string written. `llm` receives the formatted conversation (`"role: content\n..."`) and must return a summary string.
 
 ---
 
@@ -209,10 +209,10 @@ Return `True` if a near-duplicate of `content` already exists for `user_id`. Syn
 #### `workers.promote`
 
 ```python
-def promote(session_id: UUID) -> list[UUID]
+def promote(session_id: UUID, llm: Callable[[str], str]) -> list[UUID]
 ```
 
-Extract facts from a closed session's messages and write them as new memories. Returns the ids of the memories created. Requires a user-supplied LLM callable for the extraction step. Typically called after `end_session()`.
+Extract facts from a closed session's messages and write them as new memories. Returns the ids of the memories created. `llm` receives the formatted conversation and must return a newline-separated list of facts — each non-empty line is written as a SEMANTIC memory. Typically called after `end_session()`.
 
 ---
 
