@@ -66,3 +66,58 @@ In rough priority order — most likely to materially change the design first.
 ### Convergence status
 
 Iteration 1 of 5. Awaiting user review.
+
+---
+
+## Iteration 2 — 2026-05-03
+
+### What changed and why
+
+The user reviewed iter 1 and resolved all 10 open concerns. Several resolutions reverse iter 1 choices; iter 2 replaces them rather than preserving the old design for its own sake. In summary:
+
+1. **Coordinator memory backend** moves from a separate Postgres instance to a single `coordinator/scratchpad.md` file. The chicken-and-egg dependency (the coordinator runs *during the build* of MemorySQL, so it cannot dogfood a library that doesn't exist yet) made the iter 1 design unworkable. Plan §13 Decision 1 was edited to reflect this; the iter 1 "two databases in one container" diagram is removed.
+2. **Embedder cache** is removed from the production embedder boundary and confined to the test layer (which the plan §4 already specified). Production embedder calls are not cached.
+3. **Workers become plain callable functions** (`consolidate(user_id)`, `evict()`, `summarize(session_id)`, `dedupe_check(content, user_id)`, `promote(session_id)`). The iter 1 LISTEN/NOTIFY + cron transport is removed. Auto-scheduling is named as a future improvement.
+4. **Hybrid retrieval weights** are exposed as public parameters on `retrieve()` with documented defaults `semantic_weight=0.7`, `recency_weight=0.3`.
+5. **`last_accessed_at` is `TIMESTAMPTZ NULL`** (no default), set only by an explicit `memory.touch(memory_id)` call. Eviction filter becomes `WHERE last_accessed_at IS NULL AND created_at < NOW() - $interval`.
+6. **Eviction moves rows to `deleted_memories`** (audit table) instead of hard-deleting. Same columns plus `deleted_at` and `deletion_reason`.
+7. **Single Postgres database** (combined with #1): one DB hosting `sessions`, `messages`, `memories`, `deleted_memories`. The two-database/two-schema/two-container comparison is dropped.
+8. **`memory.end_session(session_id)`** is added to the public API surface as the explicit lifecycle hook. No idle-timeout auto-detection in v1.
+9. **`memory_type='other'`** is documented as reserved for user-defined extensions; not used by any v1 code path.
+10. **`embedding_model TEXT NOT NULL`** column added to `memories` (and mirrored on `deleted_memories`). Populated automatically by the ingest service from the configured embedder. Enables a future re-embed migration script (named as future improvement, not built in v1).
+
+### Design decisions reversed from iter 1
+
+- **Coordinator on Postgres → coordinator on `scratchpad.md`.** Reason: chicken-and-egg dependency. The coordinator runs during the build of the library it would otherwise dogfood. The iter 1 narrative of "eats own dogfood" was strong but technically impossible. Replacement is a plain-text file the coordinator and build agents read/write directly; no infrastructure dependency.
+- **Embedder `lru_cache` at production layer → cache at test layer only.** Reason: production embedder calls do not repeat (real user input is unique). The cache was solving a test-only problem; placing it in production was speculative optimisation. Plan §4 already specified the test-layer location; iter 1 inadvertently promoted it.
+- **LISTEN/NOTIFY + cron worker invocation → plain function workers.** Reason: scheduling is a deployment concern, not a v1.5 capability. Exposing the workers as ordinary callable functions keeps the v1.5 surface honest and lets users (or a future scheduler we haven't built) trigger them however they like.
+
+### Other iter 2 changes from open concerns
+
+- **Tunable hybrid weights** moved from "implicit constants" to public `retrieve()` parameters with documented defaults. Affects Phase 3 signature locking — recorded here so the Phase 3 author cannot miss them.
+- **`deleted_memories` audit table** added to the ER diagram with full column set, `deleted_at` B-tree index, and trace-table entry. The mutual-consistency table now lists `deleted_memories` with `evict()` as its writer and (none) as its v1 reader; this matches the architectural intent that the audit table exists for retention sweeps and operational visibility, not for live retrieval.
+- **`embedding_model` column** added to both `memories` and `deleted_memories`, with `NOT NULL` constraint. The Embedder Protocol gains a `name` attribute that the ingest service stamps onto every new row.
+
+### New learnings (per-resolution headlines, README "Learnings" style)
+
+**Chicken-and-egg dependency check.** The coordinator can't dogfood a library that doesn't exist yet. We missed it in iter 1 because "eats own dogfood" felt like a strong narrative beat; the user caught it by asking the obvious question — "what does the coordinator use *before* the library is built?" — and the entire iter 1 coordinator-Postgres design collapsed in one breath. The lesson is to walk the temporal path of every component, not just the topology: when does this exist, when does it run, what does it depend on at *that* moment? Strong narratives are not a substitute for the dependency check.
+
+**Speculative caching adds complexity without benefit.** Production embedder calls don't repeat — real user input is unique by construction. The iter 1 `lru_cache` inside the embedder boundary was solving a test-only problem (test suites do hit the same fixture strings repeatedly) and dressing it as a production concern. Putting it in production cost us nothing concrete, but it polluted the boundary diagram with a cache box that did no work. The lesson: caches need a named hot path. If you can't point to the workload that benefits, the cache belongs at whatever layer the workload actually exists — in our case, the test fixture.
+
+**Audit-table eviction beats both hard-delete and soft-delete.** Hard-delete loses operational visibility — once a memory is gone, you can't tell whether it was evicted, mistakenly removed by the user, or scrubbed by consolidation cleanup. Soft-delete (a `deleted` flag on `memories`) preserves visibility but forces every retrieval query to filter `WHERE deleted IS NULL`, polluting hot paths and risking accidental leaks. Moving rows to `deleted_memories` in a transaction gives you the clean main table *and* the audit trail. The cost is one extra table and a `move` instead of a `delete`; the benefit is a retention sweep that's a single `DELETE FROM deleted_memories WHERE deleted_at < $threshold` and a "what got pruned last week?" query that's a one-line range scan.
+
+### Future improvements named in iter 2
+
+These were surfaced by the iter 2 resolutions and do not belong in v1.5. Each is a deliberate deferral, not an accidental gap. They will appear in the README's "Future improvements" section per plan §14.
+
+- **Auto-detect idle session timeout.** v1 requires explicit `memory.end_session(session_id)` to populate `sessions.ended_at`. A future improvement is a configurable idle detector (e.g. "session ends if no message for N minutes") that fires `end_session` automatically. Affects which sessions get auto-summarised and auto-promoted.
+- **Auto-schedule for v1.5 functions.** v1.5 ships `consolidate / evict / summarize / dedupe_check / promote` as plain functions with no scheduler. A future improvement is a built-in scheduler (cron / pg_cron / a small scheduling daemon) that calls them on a configurable cadence. Optional — users may prefer to wire their own scheduling.
+- **Re-embed migration script.** A utility shipped with the package that detects mismatches between the configured embedder and stored `embedding_model`, optionally re-embeds existing memories with the new model, and treats the operation with full resync semantics (transactional, resumable, dry-runnable). Made *possible* by the v1 `embedding_model` column; not built in v1.
+
+### Open concern carried into iter 3 / Phase 6
+
+- **`last_accessed_at` once-touched-forever rule.** Under the iter 2 eviction filter (`last_accessed_at IS NULL AND created_at < NOW() - $interval`), a memory that has been touched even once will *never* be evicted — its field is no longer NULL. The user accepted this on iter 2 review with the literal interpretation in place. Named here so a future reviewer (iter 3 reviewer or Phase 6 test author) reconsiders if real usage shows it is too lenient. Candidate refinements if needed: tier the filter (`last_accessed_at IS NULL OR last_accessed_at < NOW() - $longer_interval`), or pair `touch` with a TTL, or make `touch` set a separate `last_touched_at` column and keep `last_accessed_at` for system-driven updates only.
+
+### Convergence status
+
+Iteration 2 of 5. Awaiting user review.

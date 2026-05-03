@@ -1,14 +1,13 @@
 # MemorySQL — Component / Architecture Diagram
 
-> Iteration 1 — 2026-05-03. Source of truth for architectural intent: `agent-memory-postgres-plan.md` Sections 1, 1.5, 2, 4, 5, 6, 7, 13.
+> Iteration 2 — 2026-05-03. Source of truth for architectural intent: `agent-memory-postgres-plan.md` Sections 1, 1.5, 2, 4, 5, 6, 7, 13.
 >
-> Two sub-diagrams are presented to avoid arrow clutter on a single canvas:
-> 1. **v1 Core** — the four primitives (storage + recency + semantic + hybrid retrieval), the public API surface, the embedder boundary, and Postgres + pgvector.
-> 2. **v1.5 Extensions** — the four background workers (consolidation, eviction, summarisation, deduplication) layered over the same v1 storage. Marked deferred.
+> Three sub-diagrams are presented to avoid arrow clutter on a single canvas:
+> 1. **v1 Core** — the four primitives (storage + recency + semantic + hybrid retrieval), the public API surface (including `memory.touch` and `memory.end_session`), the embedder boundary, and Postgres + pgvector. Embedder cache is **test-layer only** — production embedder calls are not cached.
+> 2. **v1.5 Extensions** — the five v1.5 capabilities (`consolidate / evict / summarize / dedupe_check / promote`) exposed as **plain callable functions** off the public API surface. No scheduling infrastructure (cron / LISTEN-NOTIFY / pg_cron) is part of v1.5; that is named as a future improvement in the iteration log.
+> 3. **Coordinator + scratchpad.md** — the coordinator agent uses a single plain-text scratchpad file, **not** Postgres. (Iter 2 reversal of the iter 1 "separate Postgres instance" design — the coordinator runs during the build, so it cannot dogfood a library that does not yet exist.)
 >
-> A third diagram shows the **coordinator agent** with its **own separate Postgres instance** (Section 13 Decision 1).
->
-> v2 features (Section 15) are annotated as named slot-in points so the design accommodates them without later restructuring.
+> v2 features (Section 15) are annotated as named slot-in points in Diagram 2 so the design accommodates them without later restructuring.
 
 ---
 
@@ -37,42 +36,43 @@ flowchart TB
         direction TB
         AddMessage["add_message(session_id, role, content)"]
         AddMemory["add_memory(user_id, content, memory_type, ...)"]
-        Retrieve["retrieve(query, user_id, mode, top_k, ...)<br/>mode in {recency, semantic, hybrid}"]
-        Consolidate["consolidate(user_id) — v1.5 trigger"]
+        Retrieve["retrieve(query, user_id, mode, top_k,<br/>semantic_weight=0.7, recency_weight=0.3)<br/>mode in {recency, semantic, hybrid}"]
+        Touch["touch(memory_id)<br/>sets memories.last_accessed_at = NOW()"]
+        EndSession["end_session(session_id)<br/>sets sessions.ended_at = NOW()"]
         TurnCM["memory.turn(session_id, user_id, user_message)<br/>context manager: retrieve on enter, write on exit"]
     end
 
     subgraph EMB["Embedder boundary (memorysql.embedder)"]
         direction TB
-        EmbedderProto["Embedder Protocol<br/>embed(text: str) -> list[float]<br/>dim: int"]
+        EmbedderProto["Embedder Protocol<br/>embed(text: str) -> list[float]<br/>dim: int<br/>name: str (e.g. 'mistral-embed')"]
         MistralImpl["MistralEmbedder (default)<br/>mistral-embed, dim=1024"]
         OtherImpl["User-supplied implementation<br/>(OpenAI / Cohere / sentence-transformers / ...)"]
-        EmbedCache["lru_cache wrapper<br/>(per-process, used by tests + hot paths)"]
         EmbedderProto -. implements .- MistralImpl
         EmbedderProto -. implements .- OtherImpl
-        MistralImpl --> EmbedCache
-        OtherImpl --> EmbedCache
     end
 
     subgraph CORE["Core services (memorysql.core)"]
         direction TB
-        IngestSvc["Ingest service<br/>writes sessions / messages / memories"]
+        IngestSvc["Ingest service<br/>writes sessions / messages / memories<br/>stamps embedding_model on every memory"]
         RecencySvc["Recency retriever<br/>B-tree on (session_id, created_at DESC)"]
         SemanticSvc["Semantic retriever<br/>HNSW over memories.embedding<br/>cosine distance"]
-        HybridSvc["Hybrid retriever<br/>HNSW over-fetch (LIMIT 50)<br/>then SQL CTE re-rank (LIMIT 5)"]
+        HybridSvc["Hybrid retriever<br/>HNSW over-fetch (LIMIT 50)<br/>then SQL CTE re-rank (LIMIT 5)<br/>weights tunable via retrieve() params"]
     end
 
-    subgraph DB["Application Postgres + pgvector"]
+    subgraph DB["Application Postgres + pgvector (single DB)"]
         direction TB
         SessionsT[("sessions")]
         MessagesT[("messages")]
-        MemoriesT[("memories<br/>vector(1024) + HNSW")]
+        MemoriesT[("memories<br/>vector(1024) + HNSW<br/>+ embedding_model")]
+        DeletedT[("deleted_memories<br/>(audit table)")]
     end
 
     %% External --> API (Pattern A: user calls our operations around their SDK call)
     UserApp -->|"retrieve(...)"| Retrieve
     UserApp -->|"add_message(...)"| AddMessage
     UserApp -->|"add_memory(...)"| AddMemory
+    UserApp -->|"touch(memory_id)"| Touch
+    UserApp -->|"end_session(session_id)"| EndSession
     UserApp -->|"with memory.turn(...)"| TurnCM
 
     %% Convenience wrapper composes the primitives
@@ -86,15 +86,19 @@ flowchart TB
     Retrieve -->|"mode=semantic"| SemanticSvc
     Retrieve -->|"mode=hybrid"| HybridSvc
 
+    %% Touch / end_session write directly to DB (no retrieval logic involved)
+    Touch -->|"UPDATE memories SET last_accessed_at=NOW()"| MemoriesT
+    EndSession -->|"UPDATE sessions SET ended_at=NOW()"| SessionsT
+
     %% Embedding is needed for write (memories) and for query (semantic/hybrid)
-    AddMemory -.->|"embed(content)"| EmbedderProto
-    SemanticSvc -.->|"embed(query)"| EmbedderProto
-    HybridSvc -.->|"embed(query)"| EmbedderProto
+    AddMemory -.->|"embed(content) — uncached"| EmbedderProto
+    SemanticSvc -.->|"embed(query) — uncached"| EmbedderProto
+    HybridSvc -.->|"embed(query) — uncached"| EmbedderProto
 
     %% Core --> DB
     IngestSvc -->|"INSERT sessions"| SessionsT
     IngestSvc -->|"INSERT messages"| MessagesT
-    IngestSvc -->|"INSERT memories"| MemoriesT
+    IngestSvc -->|"INSERT memories<br/>(populates embedding_model)"| MemoriesT
     RecencySvc -->|"SELECT ... ORDER BY created_at DESC"| MessagesT
     SemanticSvc -->|"ORDER BY embedding <=> $1"| MemoriesT
     HybridSvc -->|"WITH candidates AS (HNSW) ..."| MemoriesT
@@ -107,38 +111,41 @@ flowchart TB
     classDef emb fill:#fff3cd,stroke:#fd7e14,stroke-width:1.5px,color:#000
 
     class UserApp,UserSDK ext
-    class AddMessage,AddMemory,Retrieve,Consolidate,TurnCM api
+    class AddMessage,AddMemory,Retrieve,Touch,EndSession,TurnCM api
     class IngestSvc,RecencySvc,SemanticSvc,HybridSvc core
-    class SessionsT,MessagesT,MemoriesT db
-    class EmbedderProto,MistralImpl,OtherImpl,EmbedCache emb
+    class SessionsT,MessagesT,MemoriesT,DeletedT db
+    class EmbedderProto,MistralImpl,OtherImpl emb
 ```
 
 ### Reading this diagram
 
 - The **External** box is everything the user owns. The memory layer never imports from any LLM SDK. The user calls `retrieve` before their SDK call and `add_message` after — Pattern A.
-- The **Embedder boundary** shows `Embedder` is a Protocol; `MistralEmbedder` is the default implementation; `OtherImpl` is the swap path (any user-supplied class with `embed()` and `dim`). The `lru_cache` sits below all implementations so test runs and any hot retrieval path don't re-hit the embedding API for repeated inputs.
-- **Hybrid retrieval** explicitly shows the over-fetch (HNSW pulls 50 candidates by pure semantic distance) followed by SQL CTE re-rank (final LIMIT 5 with weighted score). This is the pattern from Section 7 — the naive single-`ORDER BY` approach can't use HNSW.
-- `consolidate()` is shown on the API surface but is a **v1.5 trigger** — its worker lives in the next diagram.
+- The **Embedder boundary** shows `Embedder` is a Protocol; `MistralEmbedder` is the default implementation; `OtherImpl` is the swap path (any user-supplied class with `embed()`, `dim`, `name`). **No production cache** sits inside the boundary — real user queries do not repeat in production, so caching there was speculative optimisation. The `lru_cache` shim from iter 1 is removed; caching now lives at the **test layer only** (test fixture wraps the real embedder so repeated test inputs do not re-hit the API). See plan §4.
+- The Embedder Protocol now also exposes a `name` attribute (e.g. `"mistral-embed"`) which the Ingest service stamps onto every new `memories` row in the `embedding_model` column. This lets a future re-embed migration script detect mismatches between the configured embedder and stored embeddings (named as a future improvement in the iteration log).
+- **Hybrid retrieval** explicitly shows the over-fetch (HNSW pulls 50 candidates by pure semantic distance) followed by SQL CTE re-rank (final LIMIT 5 with weighted score). Weights are now **public parameters on `retrieve()`** with documented defaults (`semantic_weight=0.7`, `recency_weight=0.3`) — tunable per call without config gymnastics.
+- **`memory.touch(memory_id)`** is the **only** path that updates `last_accessed_at`. The column starts NULL on insert; it stays NULL until the user explicitly calls `touch()`. Eviction targets memories where `last_accessed_at IS NULL AND created_at < NOW() - INTERVAL 'X days'` — see iteration log for the once-touched-forever implication carried into iter 3.
+- **`memory.end_session(session_id)`** is the explicit lifecycle hook. No idle-timeout auto-detection in v1; that is named as a future improvement.
+- **`deleted_memories`** is the audit table for evicted/removed rows. It does not appear in any v1 read path; it exists in the storage subgraph because Diagram 2's eviction worker writes to it.
 
 ---
 
-## 2. v1.5 Extensions — background workers (deferred, named explicitly)
+## 2. v1.5 Extensions — workers as plain callable functions
 
-> All four workers run **off the synchronous write path**. They read and write the same Postgres tables as v1. The synchronous public API does not depend on any of them — v1 ships and works without them.
+> All five v1.5 capabilities are exposed as **plain functions** on the public API surface. They run when called. **No scheduling infrastructure** (cron, pg_cron, LISTEN/NOTIFY, message broker, Celery, Redis) is part of v1.5 — that is named as a future improvement. A user (or later, a scheduler we have not built) calls these like any other public API method.
 
 ```mermaid
 flowchart TB
-    subgraph V15["v1.5 background workers (DEFERRED — named, not built in v1)"]
+    subgraph API15["v1.5 public API extensions (callable functions)"]
         direction TB
-        ConsolidationW["Consolidation worker<br/>clusters near-duplicate episodics<br/>per user_id (O(m²) scoped)<br/>writes new semantic memories"]
-        EvictionW["Eviction worker<br/>LRU + Ebbinghaus<br/>scans last_accessed_at"]
-        SummarisationW["Summarisation worker<br/>rolls long sessions into sessions.summary"]
-        DedupChecker["Deduplication checker<br/>write-time pre-insert check<br/>(hooks the ingest path)"]
-        PromotionW["Promotion worker<br/>session-end LLM extraction<br/>messages -> memories"]
+        Consolidate["consolidate(user_id)<br/>clusters near-duplicate episodics<br/>per user_id (O(m²) scoped)<br/>writes new semantic memories"]
+        Evict["evict()<br/>LRU + Ebbinghaus<br/>scans last_accessed_at IS NULL<br/>AND created_at < NOW() - $interval<br/>moves rows to deleted_memories"]
+        Summarize["summarize(session_id)<br/>rolls long session into sessions.summary"]
+        DedupeCheck["dedupe_check(content, user_id)<br/>pre-insert similarity check<br/>(invoked by ingest path)"]
+        Promote["promote(session_id)<br/>session-end LLM extraction<br/>messages -> memories"]
     end
 
     subgraph V15LLM["v1.5 LLM verifier (user-supplied SDK call)"]
-        VerifyLLM["LLM verification call<br/>'do these express the same claim?'<br/>(invoked by consolidation only,<br/>still no SDK coupling — user injects callable)"]
+        VerifyLLM["LLM verification call<br/>'do these express the same claim?'<br/>(invoked by consolidate() only,<br/>still no SDK coupling — user injects callable)"]
     end
 
     subgraph DB["Application Postgres + pgvector (same DB as v1)"]
@@ -146,29 +153,32 @@ flowchart TB
         SessionsT2[("sessions")]
         MessagesT2[("messages")]
         MemoriesT2[("memories")]
+        DeletedT2[("deleted_memories")]
     end
 
     subgraph V2["v2 slot-in points (DEFERRED — Section 15)"]
         direction TB
-        FailureDriven["Failure-driven memory hook<br/>(reads correction signals, writes procedural memories<br/>— slots into Promotion worker's pipeline)"]
+        FailureDriven["Failure-driven memory hook<br/>(reads correction signals, writes procedural memories<br/>— slots into promote() pipeline)"]
         MultiTenant["Multi-tenant isolation<br/>(adds tenant_id column to all tables<br/>+ row-level security policies — no restructure needed)"]
         ExportImport["Memory export / import<br/>(new public-API surface; reuses ingest service<br/>for import, adds dump-by-user_id reader)"]
     end
 
-    %% Workers read/write Postgres
-    ConsolidationW -->|"SELECT episodics WHERE user_id=$1<br/>cosine sim > 0.85"| MemoriesT2
-    ConsolidationW -->|"INSERT semantic + UPDATE consolidated_into_id"| MemoriesT2
-    ConsolidationW -.->|"verify cluster (size>=3)"| VerifyLLM
+    %% Functions read/write Postgres
+    Consolidate -->|"SELECT episodics WHERE user_id=$1<br/>cosine sim > 0.85"| MemoriesT2
+    Consolidate -->|"INSERT semantic + UPDATE consolidated_into_id"| MemoriesT2
+    Consolidate -.->|"verify cluster (size>=3)"| VerifyLLM
 
-    EvictionW -->|"DELETE WHERE last_accessed_at < NOW() - $interval"| MemoriesT2
-    SummarisationW -->|"SELECT messages by session_id"| MessagesT2
-    SummarisationW -->|"UPDATE sessions.summary"| SessionsT2
-    DedupChecker -->|"pre-insert: cosine sim > threshold?"| MemoriesT2
-    PromotionW -->|"SELECT messages at session end"| MessagesT2
-    PromotionW -->|"INSERT new memories"| MemoriesT2
+    Evict -->|"INSERT INTO deleted_memories ...<br/>DELETE FROM memories ...<br/>(single transaction)"| MemoriesT2
+    Evict -->|"audit row written"| DeletedT2
+
+    Summarize -->|"SELECT messages by session_id"| MessagesT2
+    Summarize -->|"UPDATE sessions.summary"| SessionsT2
+    DedupeCheck -->|"pre-insert: cosine sim > threshold?"| MemoriesT2
+    Promote -->|"SELECT messages at session end"| MessagesT2
+    Promote -->|"INSERT new memories"| MemoriesT2
 
     %% v2 slot-in arrows (dotted) - shows where they hook in WITHOUT restructure
-    FailureDriven -. extends .-> PromotionW
+    FailureDriven -. extends .-> Promote
     MultiTenant -. adds column to .-> MemoriesT2
     ExportImport -. reuses .-> MemoriesT2
 
@@ -177,68 +187,44 @@ flowchart TB
     classDef db fill:#f3e8ff,stroke:#6f42c1,stroke-width:2px,color:#000
     classDef ext fill:#cfe2ff,stroke:#0d6efd,stroke-width:2px,color:#000
 
-    class ConsolidationW,EvictionW,SummarisationW,DedupChecker,PromotionW deferred
+    class Consolidate,Evict,Summarize,DedupeCheck,Promote deferred
     class FailureDriven,MultiTenant,ExportImport v2slot
-    class SessionsT2,MessagesT2,MemoriesT2 db
+    class SessionsT2,MessagesT2,MemoriesT2,DeletedT2 db
     class VerifyLLM ext
 ```
 
 ### Why these are deferred but **not** restructuring risks
 
-Section 5's `memories` columns already accommodate every v1.5 worker:
+Section 5's `memories` columns plus the new `deleted_memories` audit table already accommodate every v1.5 function:
 
-- **Consolidation** uses `consolidated_into_id`, `consolidated_from_ids`, `confidence`, `memory_type`.
-- **Eviction** uses `last_accessed_at`, `access_count`.
-- **Deduplication** uses the existing HNSW index — same query as semantic retrieval, just a similarity threshold check at write time.
-- **Summarisation** uses `sessions.summary` (already in the table sketch).
-- **Promotion** uses the same `add_memory` write path as the user does directly — no new infrastructure.
+- **`consolidate()`** uses `consolidated_into_id`, `consolidated_from_ids`, `confidence`, `memory_type`.
+- **`evict()`** uses `last_accessed_at`, `created_at`; writes audit rows to `deleted_memories` with `deletion_reason='eviction'`.
+- **`dedupe_check()`** uses the existing HNSW index — same query as semantic retrieval, just a similarity threshold check at write time.
+- **`summarize()`** uses `sessions.summary` (already in the table sketch).
+- **`promote()`** uses the same `add_memory` write path as the user does directly — no new infrastructure.
 
-The v2 slot-in points add columns or new public-API methods, but the existing module boundaries (ingest service / retrieval services / embedder protocol / workers) absorb them. None requires a schema redesign or component refactor.
+The v2 slot-in points add columns or new public-API methods, but the existing module boundaries (ingest service / retrieval services / embedder protocol / v1.5 functions) absorb them. None requires a schema redesign or component refactor.
 
-### Worker → DB communication choice (judgement call, see iteration log)
+### Invocation surface (iter 2 resolution)
 
-Workers run as separate processes. Their trigger surfaces are:
+Workers in iter 1 had a mock LISTEN/NOTIFY + cron transport layer. That has been **removed**. The five capabilities are exposed as **plain function calls** with no built-in scheduler:
 
-- **Consolidation**: invoked explicitly via `consolidate(user_id)` (Demo 2 Act 2) **or** scheduled (cron / pg_cron).
-- **Eviction**: scheduled batch job.
-- **Summarisation**: triggered on `session.ended_at` set (LISTEN/NOTIFY) or scheduled.
-- **Deduplication**: synchronous, in-process — hooks the ingest path before insert. Not a separate worker process.
-- **Promotion**: triggered on `session.ended_at` set, like summarisation.
+- **`consolidate(user_id)`** — invoked explicitly (e.g. by Demo 2 Act 2).
+- **`evict()`** — invoked explicitly when a maintenance pass is desired.
+- **`summarize(session_id)`** — invoked explicitly after a session ends.
+- **`dedupe_check(content, user_id)`** — invoked synchronously by the ingest path before insert (in-process, not a separate worker).
+- **`promote(session_id)`** — invoked explicitly after a session ends.
 
-Postgres `LISTEN`/`NOTIFY` is sufficient for v1.5 (single-instance, low scale). No Redis, no Celery, no message broker. Documented as a deliberate scope cut in the iteration log.
+Auto-scheduling (cron, pg_cron, LISTEN/NOTIFY) is a **future improvement** named in the iteration log, not a v1.5 deliverable. This keeps v1.5 honest: the capabilities are the work; how often they run is a deployment concern the user can solve any way they like (a `make consolidate` target, a systemd timer, a CI job, an external scheduler — none of those need to be built by us).
 
 ---
 
-## 3. Coordinator agent — separate Postgres instance (Section 13 Decision 1)
+## 3. Coordinator agent — `scratchpad.md`, NOT Postgres
 
-> The coordinator eats its own dogfood. Same `memorysql` library, same Postgres + pgvector pattern, **separate database** in the same Docker compose stack. The coordinator is the system's first integration test — if our public API isn't usable enough for an internal client, we feel it during Phase 4.
+> **Reversal of iter 1.** The previous design had the coordinator running on its own Postgres instance ("eats own dogfood"). That fails the chicken-and-egg test: the coordinator runs *during the build of MemorySQL*, so it cannot use a library that does not exist yet. Iter 2 replaces the entire coordinator-Postgres path with a plain `scratchpad.md` file the coordinator reads and writes freely. No Postgres in this diagram. No second database. No pgvector. The system has exactly **one** Postgres database (Diagrams 1 and 2).
 
 ```mermaid
 flowchart LR
-    subgraph DOCKER["Docker compose stack"]
-        direction TB
-
-        subgraph APP_DB["Application database (memorysql_app)"]
-            AppSessions[("sessions")]
-            AppMessages[("messages")]
-            AppMemories[("memories")]
-        end
-
-        subgraph COORD_DB["Coordinator database (memorysql_coordinator)"]
-            CoordSessions[("sessions")]
-            CoordMessages[("messages")]
-            CoordMemories[("memories")]
-        end
-
-        PG[("Postgres 16 + pgvector<br/>single container, two databases")]
-        AppSessions -.- PG
-        AppMessages -.- PG
-        AppMemories -.- PG
-        CoordSessions -.- PG
-        CoordMessages -.- PG
-        CoordMemories -.- PG
-    end
-
     subgraph BUILD["Phase 4 build agents"]
         direction TB
         BA1["Build agent A<br/>(e.g., schema/migrations)"]
@@ -250,41 +236,43 @@ flowchart LR
         direction TB
         CoordCore["Coordinator system prompt<br/>(supervisor / mentor / decision-maker)"]
         CoordTools["Mock dispatch tools<br/>assign_task / request_status / escalate_blocker<br/>(real tools, logged)"]
-        CoordMemAPI["MemorySQL public API<br/>(same library as the application)"]
         CoordCore --> CoordTools
-        CoordCore --> CoordMemAPI
     end
 
-    %% Build agents report to coordinator
-    BA1 -->|"status / blockers"| CoordTools
-    BA2 -->|"status / blockers"| CoordTools
-    BA3 -->|"status / blockers"| CoordTools
+    Scratch[("coordinator/scratchpad.md<br/>plain-text file<br/>(status, blockers, decisions, learnings)")]
+
+    %% Coordinator reads & writes the scratchpad freely
+    CoordCore -->|"read on each turn"| Scratch
+    CoordCore -->|"write notes / decisions"| Scratch
+
+    %% Build agents communicate via dispatch tools
+    BA1 -->|"status / blockers via dispatch tools"| CoordTools
+    BA2 -->|"status / blockers via dispatch tools"| CoordTools
+    BA3 -->|"status / blockers via dispatch tools"| CoordTools
     CoordTools -->|"assign_task(...)"| BA1
     CoordTools -->|"assign_task(...)"| BA2
     CoordTools -->|"assign_task(...)"| BA3
 
-    %% Coordinator's own memory writes go to its OWN DB, not the app DB
-    CoordMemAPI -->|"add_message / add_memory / retrieve"| CoordSessions
-    CoordMemAPI -->|"add_message / add_memory / retrieve"| CoordMessages
-    CoordMemAPI -->|"add_message / add_memory / retrieve"| CoordMemories
+    %% Build agents update the scratchpad as they work
+    BA1 -.->|"append progress notes"| Scratch
+    BA2 -.->|"append progress notes"| Scratch
+    BA3 -.->|"append progress notes"| Scratch
 
-    %% Application code uses the app DB only — clean isolation
-    classDef appdb fill:#f3e8ff,stroke:#6f42c1,stroke-width:2px
-    classDef cdb fill:#d1e7dd,stroke:#198754,stroke-width:2px
     classDef agent fill:#fff,stroke:#000,stroke-width:1.5px
+    classDef file fill:#fff3cd,stroke:#fd7e14,stroke-width:2px,color:#000
 
-    class AppSessions,AppMessages,AppMemories appdb
-    class CoordSessions,CoordMessages,CoordMemories cdb
-    class BA1,BA2,BA3,CoordCore,CoordTools,CoordMemAPI agent
+    class BA1,BA2,BA3,CoordCore,CoordTools agent
+    class Scratch file
 ```
 
-### Why two databases, not two schemas, not one shared
+### Why a scratchpad file beats every Postgres-based alternative for this role
 
-- **Two databases** (same Postgres instance) gives full namespace and grant isolation while costing only a single `CREATE DATABASE` in the compose stack. No second container to run, debug, or back up. Connection-string-level isolation prevents the coordinator's writes from ever leaking into application data even on a misconfigured `search_path`.
-- **One shared database with two schemas** was rejected: `search_path` mistakes are a real failure mode, and the coordinator's load profile (small, write-heavy memory of build decisions) is different enough from the application's that mixing them clouds query plans and `EXPLAIN ANALYZE` reads.
-- **Two containers** was rejected as ceremony — same Postgres engine, same extension; one container, two `CREATE DATABASE` calls is simpler and cheaper.
+- **No chicken-and-egg.** The coordinator must work *before* the library it would otherwise dogfood exists. A flat file works on day zero with zero infrastructure.
+- **Zero ceremony.** No second `CREATE DATABASE`, no migrations for a coordinator-only schema, no dual-database confusion in `docker-compose.yml`. The compose stack now hosts exactly one Postgres database (the application's).
+- **Build-agent-friendly.** Build agents can append their own progress notes with a one-line file write — no library, no API, no schema. This is exactly the level of formality the role needs.
+- **Demo-day separation.** The integration-test value of an internal client is preserved by Demo 1 and Demo 2 (Section 9), which exercise the real public API after the build is done. The coordinator doesn't need to be that integration test.
 
-This means `docker-compose.yml` (Phase 2) ships one Postgres service with init SQL that creates both `memorysql_app` and `memorysql_coordinator` databases, both with `pgvector` enabled, both running the same migration set.
+The iter 1 "two databases in one container" comparison is removed entirely — there is no longer a coordinator database, so the schemas-vs-databases-vs-containers trade-off no longer applies.
 
 ---
 
@@ -292,8 +280,8 @@ This means `docker-compose.yml` (Phase 2) ships one Postgres service with init S
 
 | v2 feature | Module / table it extends | Slot-in cost |
 |---|---|---|
-| Failure-driven memory | Promotion worker pipeline + `memories.memory_type='procedural'` | New detector module reading correction signals; writes through existing `add_memory`. No schema change. |
-| Multi-tenant isolation | All three tables get `tenant_id UUID NOT NULL` + row-level security | One migration; retrieval services already filter by `user_id`, so adding `tenant_id` to the same composite index is mechanical. |
+| Failure-driven memory | `promote()` pipeline + `memories.memory_type='procedural'` | New detector module reading correction signals; writes through existing `add_memory`. No schema change. |
+| Multi-tenant isolation | All tables (`sessions`, `messages`, `memories`, `deleted_memories`) get `tenant_id UUID NOT NULL` + row-level security | One migration; retrieval services already filter by `user_id`, so adding `tenant_id` to the same composite index is mechanical. |
 | Memory export/import | New `export(user_id) -> bytes` and `import(payload)` on the public API | Read path scans `memories` by `user_id`; write path reuses the existing ingest service. No restructure. |
 
 Every v2 feature lands as **additive** code — new modules, new columns, or new API surfaces — not as a refactor. The iteration log records this as the explicit accommodation criterion.
@@ -306,9 +294,9 @@ Every v2 feature lands as **additive** code — new modules, new columns, or new
 |---|---|
 | §1.5 Pattern A — zero LLM SDK coupling | The "External — user owns this" subgraph; arrows go only inward |
 | §2 Core / extended split | Diagram 1 (v1) vs Diagram 2 (v1.5 deferred) |
-| §4 Embedder is pluggable | Embedder Protocol + Mistral default + OtherImpl in Diagram 1 |
-| §5 Schema / `memories` columns | All present in the ER diagram (companion file) and used by v1.5 workers in Diagram 2 |
-| §6 Indexes | HNSW used by Semantic + Hybrid; B-trees used by Recency + Eviction (companion ER file documents both) |
-| §7 Hybrid over-fetch + re-rank | Hybrid retriever block in Diagram 1 |
-| §13 Decision 1 — coordinator separate Postgres | Diagram 3 |
+| §4 Embedder is pluggable | Embedder Protocol + Mistral default + OtherImpl in Diagram 1 (cache moved to test layer only) |
+| §5 Schema / `memories` columns | All present in the ER diagram (companion file) plus `embedding_model` column added in iter 2 |
+| §6 Indexes | HNSW used by Semantic + Hybrid; B-trees used by Recency + Eviction + the new `deleted_memories.deleted_at` (companion ER file documents both) |
+| §7 Hybrid over-fetch + re-rank | Hybrid retriever block in Diagram 1 with tunable weights |
+| §13 Decision 1 (corrected in iter 2) — coordinator scratchpad | Diagram 3 |
 | §15 v2 deferred | Slot-in subgraph in Diagram 2 + table in §4 above |
