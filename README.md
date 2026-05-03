@@ -4,7 +4,7 @@
 
 ## What it is
 
-MemorySQL is a small library that turns Postgres (with the [pgvector](https://github.com/pgvector/pgvector) extension — a Postgres add-on that adds a `vector` column type and approximate-nearest-neighbour indexes) into the long-term memory layer for an AI agent. It is designed to work out of the box: install it, give it a Postgres connection and a Mistral API key, and the four core operations — `add_message`, `add_memory`, `retrieve`, `consolidate` — are immediately useful from your agent loop. You should be able to go from `pip install` to a remembering agent in a few minutes, with no architectural decisions to make first.
+MemorySQL is a small library that turns Postgres (with the [pgvector](https://github.com/pgvector/pgvector) extension — a Postgres add-on that adds a `vector` column type and approximate-nearest-neighbour indexes) into the long-term memory layer for an AI agent. It is designed to work out of the box: install it, give it a Postgres connection and a Mistral API key, and the six public operations — `add_message`, `add_memory`, `retrieve`, `consolidate`, `touch`, `end_session` — are immediately useful from your agent loop. You should be able to go from `pip install` to a remembering agent in a few minutes, with no architectural decisions to make first.
 
 It is **not** an LLM SDK wrapper, not a replacement for a dedicated vector database, and not a hosted service. It is a library you run against your own Postgres.
 
@@ -20,7 +20,7 @@ The existing options ask you to commit to a stack: LangChain memory, Letta's tie
 
 ### Operations, not wrappers
 
-The memory layer has zero dependency on any LLM SDK. You own your LLM call. MemorySQL exposes operations — `add_message`, `add_memory`, `retrieve`, `consolidate` — and you wire them around whichever SDK you already use.
+The memory layer has zero dependency on any LLM SDK. You own your LLM call. MemorySQL exposes six public operations — `add_message`, `add_memory`, `retrieve`, `consolidate`, `touch`, `end_session` — and you wire them around whichever SDK you already use. The first four are the read/write workhorses; `touch(memory_id)` explicitly marks a memory as useful (which affects what eviction can sweep later); `end_session(session_id)` explicitly closes a session (which lets session-end summarisation and promotion fire). Operations are *what you call*; they are distinct from the **four retrieval primitives** (storage, recency, semantic, hybrid) described further down — those are *retrieval modes* you select via `retrieve(mode=...)`, not separate methods.
 
 ```python
 # Intended API — not yet implemented (Phase 4 build)
@@ -41,7 +41,8 @@ The defaults are real choices, not placeholders, and they are tuned for a sensib
 - **Embeddings.** Mistral's embedding API by default — competitive quality, predictable cost, easy to sign up.
 - **Vector index.** HNSW with parameters chosen for high recall on the typical conversational-memory size range (thousands to low millions of memories per user).
 - **Retrieval modes.** Recency, semantic, and hybrid all work without configuration. Hybrid weights are pre-tuned to the `0.7 * semantic + 0.3 * recency` mix that matches Zep's reported sweet spot for conversational memory.
-- **Schema.** Three tables (`sessions`, `messages`, `memories`) and the indexes that back the four retrieval primitives — created by a single migration.
+- **Schema.** Three live tables (`sessions`, `messages`, `memories`) plus a `deleted_memories` audit table, and the indexes that back the four retrieval primitives — created by a single migration.
+- **Eviction.** Old, never-touched memories move to the `deleted_memories` audit table rather than being hard-deleted — operational visibility into what got pruned, with no soft-delete clutter on the main table's hot retrieval paths.
 
 You can override any of these. You should not have to.
 
@@ -78,8 +79,8 @@ The three-type taxonomy is Tulving's (1972), imported into AI agents through the
 
 Two diagrams capture the design:
 
-- [`docs/architecture/component-diagram.md`](docs/architecture/component-diagram.md) — the components: public API, embedder boundary, retrieval services, and the v1.5 background workers (consolidation, eviction, summarisation, deduplication, promotion). Also shows where the coordinator agent sits, with its own separate Postgres database.
-- [`docs/architecture/er-diagram.md`](docs/architecture/er-diagram.md) — the schema: three tables (`sessions`, `messages`, `memories`), the columns that support v1.5 features without restructuring, and every index from the plan with a one-line justification.
+- [`docs/architecture/component-diagram.md`](docs/architecture/component-diagram.md) — the components: public API, embedder boundary, retrieval services, and the v1.5 background workers (consolidation, eviction, summarisation, deduplication, promotion). Also shows the coordinator agent, which uses a plain `coordinator/scratchpad.md` file rather than its own database.
+- [`docs/architecture/er-diagram.md`](docs/architecture/er-diagram.md) — the schema: four tables (`sessions`, `messages`, `memories`, and `deleted_memories` — the audit table for evicted memories), the columns that support v1.5 features without restructuring, and every index from the plan with a one-line justification.
 
 Both diagrams are mutually consistent — every entity in the ER traces to a component, and every component that touches storage maps to an entity.
 
@@ -93,7 +94,7 @@ Both diagrams are mutually consistent — every entity in the ER traces to a com
 
 ## Status
 
-Phase 1 architecture complete; Phase 2 scaffolding (directory tree, stub modules, SQL migration) is next. **No runtime code yet.** The single source of truth for design decisions is [`docs/architecture/iteration-log.md`](docs/architecture/iteration-log.md), which records what changed each iteration and why, plus the open concerns flagged for review.
+Phase 1 architecture complete (iterations 1 and 2 — see the iteration log for the design history); Phase 2 scaffolding (directory tree, stub modules, SQL migration) is next. **No runtime code yet.** The single source of truth for design decisions is [`docs/architecture/iteration-log.md`](docs/architecture/iteration-log.md), which records what changed each iteration and why, plus the open concerns flagged for review.
 
 ## Using with your SDK
 
@@ -109,6 +110,12 @@ These are paths a user can take on top of MemorySQL that we deliberately don't b
 
 - **LiteLLM as gateway.** Combine MemorySQL (memory operations, no LLM coupling) with [LiteLLM](https://github.com/BerriAI/litellm) (one OpenAI-compatible interface for 100+ providers) to get full LLM-provider freedom alongside MemorySQL's embedder freedom. We won't ship the integration; we'll document the recipe.
 
+- **Auto-detect idle session timeout.** v1 requires an explicit `memory.end_session(session_id)` call to mark a session closed; a future improvement is a configurable idle detector ("session ends if no message for N minutes") that fires it automatically — affecting which sessions get auto-summarised and auto-promoted.
+
+- **Auto-schedule for v1.5 functions.** v1.5 ships `consolidate / evict / summarize / dedupe_check / promote` as plain callable functions with no scheduler; a future improvement is a built-in scheduler (cron, `pg_cron`, or a small daemon) that runs them on a configurable cadence so users don't have to wire their own.
+
+- **Re-embed migration script.** A utility shipped with the package that detects mismatches between the configured embedder and the `embedding_model` recorded on each row, and optionally re-embeds existing memories with the new model under full resync semantics — transactional, resumable, dry-runnable. Made possible (but not built) by the `embedding_model` column shipping in v1.
+
 ## Learnings
 
 Captured continuously through the build, in keeping with plan Section 14's discipline — written down as they happen, not deferred to the end.
@@ -117,13 +124,17 @@ Captured continuously through the build, in keeping with plan Section 14's disci
 
 - **Operations, not wrappers, as the integration shape.** Mem0 OSS, Zep, LangGraph Store, Anthropic's Memory tool, and Letta have all converged on this — exposing primitives the developer wires around their own LLM call, rather than wrapping a specific SDK. Resisting the "wrap an SDK" temptation pays compound dividends in dependency-light maintenance, and lets MemorySQL stay a memory layer instead of becoming a framework.
 
-- **Two databases in one Postgres container** for the application and the coordinator. Two-schemas in one database has `search_path` failure modes; two separate containers adds operational ceremony with no benefit at this scale. The middle ground gives full namespace isolation at zero extra infrastructure cost. Recorded in the iteration log because the plan named the requirement (separate database) but not the placement.
-
-- **Workers via Postgres `LISTEN`/`NOTIFY` + cron, no message broker.** For a single-instance, low-scale v1.5, Redis or Celery is unjustified ceremony. Postgres already has a working pub/sub mechanism — using it is the boring, debuggable choice and makes the deployment story a single `docker compose up`. Documented as a deliberate scope cut so a later reviewer doesn't re-litigate it.
+- **Scheduling is a deployment concern, not a capability.** Iter 1 bundled the v1.5 workers with a transport (LISTEN/NOTIFY) and a scheduler (cron); iter 2 stripped both out and exposed `consolidate / evict / summarize / dedupe_check / promote` as plain callable functions. *What* a worker does is the v1.5 capability and our job to ship; *when* it runs is a deployment concern users solve their own way — a `make consolidate` target, a systemd timer, a CI job, an external scheduler, or our own future scheduler if we choose to build one. Conflating the two locks users into our deployment opinions and inflates the v1.5 scope for no benefit.
 
 - **README before code.** Drafting the README from the plan and architecture forced the design to be expressible in plain language. Where the README struggled to explain a thing, the underlying design needed sharpening — gaps in clarity surfaced as gaps in design. Worth doing again on every major iteration, not just at the end.
 
 - **Internal vocabulary stays internal.** The plan and architecture docs use terms like "Pattern A" for the SDK-agnostic interface shape. The README explains the pattern in plain language without naming it, because a new reader doesn't benefit from the team's shorthand. Keeping internal and external vocabulary distinct is a small discipline that pays off every time a new engineer reads the public docs.
+
+- **Walk the temporal dependency path, not just the topology.** Iter 1 had the coordinator agent dogfooding MemorySQL on its own Postgres — a strong narrative beat that collapsed in iter 2 under one question: what does the coordinator use *before* the library it would dogfood is built? The coordinator runs *during* the build of MemorySQL, so the dependency was impossible. The lesson is to ask, for every component, when it exists, when it runs, and what it depends on at that moment — strong narratives are not a substitute for the dependency check.
+
+- **Speculative caching adds complexity without benefit.** Iter 1 placed an `lru_cache` shim inside the embedder boundary, on the theory that production might benefit. It wouldn't: real user inputs do not repeat, so the cache hit rate in production is zero by construction. The cache was solving a test-only problem (test fixtures *do* hit the same strings repeatedly), so iter 2 moved it to the test layer where the workload actually exists. Caches need a named hot path; if you can't point to one, the cache belongs wherever the path lives.
+
+- **Audit-table eviction beats hard-delete and soft-delete.** Hard-deleting evicted memories loses operational visibility — you can't tell what got pruned or why. Soft-delete (a `deleted` flag on the live table) preserves visibility but pollutes every retrieval query with `WHERE deleted IS NULL` and risks accidental leaks if a query forgets it. Moving evicted rows to a `deleted_memories` audit table in a single transaction gives the clean main table *and* the audit trail; retention sweeps and "what got pruned last week?" queries become one-line range scans.
 
 ## Acknowledgements / inspiration
 
