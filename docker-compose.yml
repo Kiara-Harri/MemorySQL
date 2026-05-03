@@ -1,0 +1,45 @@
+# MemorySQL — local development stack.
+#
+# Single Postgres service (single database — `memorysql`).
+# Per iter 2 reversal in the iteration log, the coordinator does NOT use
+# Postgres; it uses a plain `coordinator/scratchpad.md` file. This compose
+# stack therefore hosts exactly ONE database.
+#
+# Image choice: `pgvector/pgvector:pg16`. This is the official image
+# published by the pgvector maintainers, tracking Postgres 16 + the latest
+# stable pgvector. Picked over `ankane/pgvector` because it is the
+# upstream-published artefact (ankane's image is a community mirror that
+# lags behind on patch versions). Postgres 16 chosen as the current major
+# release with widespread cloud support.
+#
+# Port mapping: host 5433 -> container 5432. We deliberately do NOT use
+# 5432 on the host because most developer machines already have a local
+# Postgres (or another project's compose stack) bound there. 5433 is a
+# convention for "second Postgres" that minimises collision pain.
+
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: memorysql-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: memorysql
+      POSTGRES_PASSWORD: memorysql
+      POSTGRES_DB: memorysql
+    ports:
+      - "5433:5432"
+    volumes:
+      - memorysql_pgdata:/var/lib/postgresql/data
+      # `/docker-entrypoint-initdb.d/` is run automatically by the official
+      # Postgres image on FIRST container start (when the data volume is
+      # empty). Our `01_extensions.sql` registers the `vector` extension
+      # so the migration in Phase 4 can use `vector(1024)` types.
+      - ./docker/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U memorysql -d memorysql"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+volumes:
+  memorysql_pgdata:

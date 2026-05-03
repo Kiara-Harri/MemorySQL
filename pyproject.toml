@@ -1,0 +1,96 @@
+[project]
+name = "memorysql"
+version = "0.1.0"
+description = "A Postgres-based memory layer for AI agents — six operations, no LLM SDK coupling."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "MemorySQL contributors" }]
+
+# Runtime dependencies — deliberately minimal.
+#
+# Per plan §4 ("No LLM SDK dependency"), this list MUST NOT contain `openai`,
+# `anthropic`, `langchain`, `llama-index`, or any other LLM SDK. The library
+# imports nothing from them; the user owns their LLM call (Pattern A,
+# plan §1.5).
+#
+# Connection library: psycopg 3 (`psycopg[binary]`). Chosen over psycopg2
+# because:
+#   - Modern, actively maintained (psycopg2 is in maintenance mode).
+#   - Native pgvector adapter integration is cleaner (`pgvector.psycopg`).
+#   - Async support if we want it later, without a second client.
+#   - Postgres 16 fully supported.
+# `[binary]` extra ships pre-built wheels — keeps `uv sync` painless on
+# Windows and macOS where libpq build tools are not always present.
+#
+# `pgvector` is the Python client adapter for the pgvector extension. It
+# registers the `vector` type with psycopg so we can pass `list[float]`
+# directly into queries.
+dependencies = [
+    "psycopg[binary]>=3.2",
+    "pgvector>=0.3",
+]
+
+[project.optional-dependencies]
+# `mistral` extra installs the Mistral SDK as the default embedder backend.
+# Kept OPTIONAL because:
+#   1. Plan §4 says the embedder is pluggable; users supplying their own
+#      embedder (OpenAI, Cohere, sentence-transformers, on-prem Ollama, etc.)
+#      should not be forced to install Mistral.
+#   2. The Mistral *embedding* API is a peer of MemorySQL, not a chat-LLM
+#      SDK in the plan's sense. Installing it here does not violate the
+#      "no LLM SDK dependency" rule — but keeping it optional makes the
+#      pluggability promise structural rather than aspirational.
+# Install with: `uv pip install memorysql[mistral]` or `pip install memorysql[mistral]`.
+mistral = [
+    "mistralai>=1.0",
+]
+
+# Dev dependencies — formatters, linters, test runner, the Mistral SDK
+# (because the default test fixture uses it), and pytest plugins. Not part
+# of any runtime install.
+dev = [
+    "pytest>=8.0",
+    "pytest-asyncio>=0.23",
+    "ruff>=0.6",
+    "mypy>=1.10",
+    "mistralai>=1.0",
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/memorysql"]
+
+# ---------------------------------------------------------------------------
+# Tooling
+# ---------------------------------------------------------------------------
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+# Conservative starting set; expand once the codebase has shape.
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+ignore = []
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["E501"]  # test docstrings sometimes run long.
+
+[tool.mypy]
+python_version = "3.11"
+strict = true
+files = ["src/memorysql"]
+# Tests are intentionally NOT under strict mypy in Phase 2 — the test surface
+# uses real fixtures and dynamic pytest features that strict typing fights.
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = [
+    "integration: tests that hit a real Postgres + real Mistral API (skipped without MISTRAL_API_KEY)",
+]
