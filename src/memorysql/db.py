@@ -63,7 +63,7 @@ def apply_migrations(connection: Any, migrations_dir: Path | None = None) -> Non
         applied_filenames = {row[0] for row in cursor.fetchall()}
     connection.commit()
 
-    migration_files = sorted(target_dir.glob("*.sql"))
+    migration_files = sorted(f for f in target_dir.glob("*.sql") if not f.name.endswith("_down.sql"))
 
     for migration_path in migration_files:
         if migration_path.name in applied_filenames:
