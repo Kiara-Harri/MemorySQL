@@ -1,10 +1,12 @@
 # Validation — MemorySQL
 
-This document describes what the automated test suite proves about MemorySQL. It is written for a technical reader who wants to understand the guarantees the suite provides, not the mechanics of how the tests run. All tests require either a real Postgres+pgvector instance (integration tests) or nothing at all (unit tests).
+This document describes what the automated test suite proves about MemorySQL and its auth layer. Written for a technical reader who wants to understand the guarantees the suite provides, not the mechanics of how the tests run.
 
 ---
 
-## What the test suite proves
+## Core library — memorysql
+
+All tests require either a real Postgres+pgvector instance (integration tests) or nothing at all (unit tests).
 
 ### Unit tests
 
@@ -47,21 +49,72 @@ The three pure-Python helpers that underpin consolidation are verified analytica
 
 ---
 
-## What is NOT tested
+### What is NOT tested
 
-- **Concurrent callers**: no test exercises two connections writing to the same user simultaneously. Row-level locking behaviour under concurrency is unverified.
-- **`summarize` and `promote` workers**: both workers are implemented but have no tests. They depend on a caller-supplied LLM callable, and no mock LLM fixture exists in the suite.
-- **Async frameworks**: the library is synchronous (psycopg blocking mode). Compatibility with asyncio event loops (e.g., wrapping in `asyncio.to_thread`) is untested.
-- **High-volume consolidation**: clustering is O(m²) per user. Performance at scale (thousands of episodics) is not covered.
-- **Re-embedding migration**: `embedding_model` is stamped per row to support future re-embed runs, but no migration logic or test for it exists yet.
-- **Real Mistral embeddings**: integration tests all use `MockEmbedder`. Semantic ranking quality with production embeddings is not verified.
+- **Concurrent callers**: no test exercises two connections writing to the same user simultaneously.
+- **`summarize` and `promote` workers**: both are implemented but have no tests — they depend on a caller-supplied LLM callable.
+- **Async frameworks**: the library is synchronous. Compatibility with asyncio is untested.
+- **High-volume consolidation**: clustering is O(m²) per user. Performance at scale is not covered.
+- **Real Mistral embeddings**: integration tests all use `MockEmbedder`.
 
 ---
 
-## Test infrastructure
+### Test infrastructure
 
-**MockEmbedder** is a deterministic 1024-dimensional embedder defined in `tests/conftest.py`. It derives vectors from an MD5-seeded RNG and L2-normalises the result, so the same text always yields the same unit vector and cosine similarity behaves correctly. It requires no API key and is the embedder used for all integration tests.
+**MockEmbedder** is a deterministic 1024-dimensional embedder defined in `tests/conftest.py`. It derives vectors from an MD5-seeded RNG and L2-normalises the result. It requires no API key and is the embedder used for all integration tests.
 
-**Fixture chain**: `db_connection` opens a single psycopg connection for the session (skipping if `MEMORYSQL_TEST_DSN` is unset), applies migrations, and yields the connection. `clean_db` (opt-in, not autouse) truncates all tables after each test to guarantee isolation. `configured_db` composes both: it calls `memorysql.configure()` with the test DSN and a fresh `MockEmbedder`, and tears down the API module state on exit so the `clean_db` TRUNCATE can acquire locks cleanly.
+**Fixture chain**: `db_connection` opens a single psycopg connection for the session (skipping if `MEMORYSQL_TEST_DSN` is unset), applies migrations, and yields the connection. `clean_db` (opt-in) truncates all tables after each test. `configured_db` composes both and tears down API module state on exit.
 
-**Why a real Postgres is required**: pgvector's HNSW index, the `vector(1024)` column type, UUID generation, CHECK constraints, and array columns cannot be substituted with an in-memory SQLite database. Integration tests must run against a real Postgres instance with the `pgvector` extension installed.
+**Why a real Postgres is required**: pgvector's HNSW index, the `vector(1024)` column type, UUID generation, CHECK constraints, and array columns cannot be substituted with an in-memory SQLite database.
+
+---
+
+## Auth layer — memoryauth
+
+### How to run
+
+No-DB tests (pure auth + dataclass — no Postgres required):
+
+```bash
+uv run pytest tests/test_memoryauth_security.py -v -k "no_secret or frozen or state_mismatch or roundtrip"
+```
+
+Full suite (requires `MEMORYSQL_TEST_DSN` with both migrations applied):
+
+```bash
+uv run pytest tests/test_memoryauth_security.py -v
+```
+
+### Layer 1 — Token security (C1)
+
+These tests prove that a misconfigured deployment cannot mint or accept JWTs without a real signing key. `pyjwt` accepts an empty string as an HS256 key and would otherwise produce effectively-unsigned tokens; the C1 guard rejects both `None` and `""` before any `jwt.encode` or `jwt.decode` call. The roundtrip test confirms the encode-decode path works end-to-end once a real secret is set.
+
+- `test_create_token_no_secret_raises`
+- `test_verify_token_no_secret_raises`
+- `test_jwt_roundtrip`
+
+### Layer 2 — CSRF resistance (C4)
+
+This test proves the OAuth callback rejects state-parameter mismatches before any HTTP traffic to GitHub. Without this guard, an attacker could forge a callback with their own `code` and a stolen victim's state cookie, binding the victim's GitHub identity to the attacker's session. The check fires as the very first statement in `handle_callback`.
+
+- `test_handle_callback_state_mismatch_raises`
+
+### Layer 3 — Ownership enforcement (C2, C3)
+
+These tests prove that a verified user cannot mutate another user's data by guessing or leaking a session or memory UUID. `ScopedMemory` runs an explicit `SELECT user_id FROM ...` ownership check before delegating any write to `memorysql`, and raises `MemoryAuthError` when the row is missing or owned by someone else. A valid token for Alice does not authorise Alice to touch Bob's rows.
+
+- `test_add_message_foreign_session_raises`
+- `test_touch_foreign_memory_raises`
+- `test_end_session_foreign_session_raises`
+
+### Dataclass integrity (C5)
+
+This test proves that `User` is `@dataclass(frozen=True)`, so once `handle_callback` returns a verified identity, no downstream code can swap the bound user by reassigning a field.
+
+- `test_user_is_frozen`
+
+### Attack surface — JWT replay after deletion
+
+This test proves that a cryptographically valid JWT is not sufficient to authenticate — the user row must still exist. After deletion, `users.get_by_id` returns `None`, which the framework helpers map to HTTP 401.
+
+- `test_jwt_replay_deleted_user`

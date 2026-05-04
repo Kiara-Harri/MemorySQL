@@ -70,4 +70,6 @@ mypy: no issues in 9 source files. ruff: all checks passed.
 Fix: pyproject.toml mypy overrides for fastapi/flask optional extras.
 
 ### Phase 7 — Polish + demo
-Status: PENDING
+Status: COMPLETE
+
+Outputs: VALIDATION.md (merged core+auth), INTEGRATION.md (FastAPI+Flask), README auth section, demos/auth_demo.py (4-act seeded isolation demo).

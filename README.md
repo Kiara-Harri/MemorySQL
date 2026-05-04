@@ -225,3 +225,39 @@ Captured continuously through the build, in keeping with plan Section 14's disci
 ## Acknowledgements / inspiration
 
 The design borrows shamelessly from the patterns the field has already settled on: LangChain's memory abstractions, LlamaIndex's retrieval composition, Letta's tiered self-editing memory, Mem0's operations-not-wrappers integration shape, and Zep's recency-weighted semantic search. MemorySQL is **not novel; correctly executed and well-tested** is the bar. The contribution is in the discipline — schema rigour, real-data tests, a clean SDK-agnostic interface — not the ideas.
+
+## Authentication layer (memoryauth)
+
+`memoryauth` is the security layer that turns single-user `memorysql` into a safely multi-user library. It adds GitHub OAuth login, signed JWT session tokens, a `users` / `external_identities` schema, and `ScopedMemory` — a context-binding wrapper that pre-scopes every memory call to one verified `User` so cross-user data leakage is structurally impossible at the database layer.
+
+Install the auth layer alongside your preferred framework helper:
+
+```bash
+pip install memorysql[auth-fastapi]
+# or
+pip install memorysql[auth-flask]
+```
+
+Verify it works:
+
+```bash
+python -c "from memoryauth import auth, ScopedMemory, User; print('OK')"
+```
+
+```bash
+uv run pytest tests/test_memoryauth_security.py -v -k "no_secret or frozen or state_mismatch or roundtrip"
+```
+
+```python
+import os
+os.environ["SESSION_SECRET"] = "test-secret-not-real-padded-to-32b"
+from uuid import uuid4
+from memoryauth import auth
+user_id = uuid4()
+token = auth.create_session_token(user_id)
+claims = auth.verify_session_token(token)
+assert claims["sub"] == str(user_id)
+print("JWT roundtrip OK")
+```
+
+For wiring details see [`INTEGRATION.md`](INTEGRATION.md); for the security-test argument see [`VALIDATION.md`](VALIDATION.md).
