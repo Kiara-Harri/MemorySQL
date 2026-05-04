@@ -6,9 +6,6 @@ Flow:
   3. Exchange the code, upsert the user, return a verified User.
   4. Drop into an interactive chat loop scoped to that user via ScopedMemory.
 
-The chat loop does NOT call an LLM. It shows what the memory layer would
-inject into a prompt, plus a few helper commands.
-
 Commands:
   /memories        list all stored memories for this user
   /remember <text> store text as a SEMANTIC memory
@@ -16,13 +13,8 @@ Commands:
 
 Required env vars:
   MEMORYSQL_TEST_DSN (or MEMORYSQL_DSN)
-  GITHUB_CLIENT_ID
-  GITHUB_CLIENT_SECRET
-  GITHUB_CALLBACK_URL
-  SESSION_SECRET
-
-Optional:
-  Embedding_Model_API   if set, MistralEmbedder is used; otherwise a mock.
+  GITHUB_CLIENT_ID, GITHUB_CLIENT_SECRET, GITHUB_CALLBACK_URL, SESSION_SECRET
+  Embedding_Model_API   Mistral API key (used for both embeddings and chat)
 """
 
 from __future__ import annotations
@@ -211,17 +203,45 @@ def _remember(scoped: ScopedMemory, text: str) -> None:
     print()
 
 
-def _show_context(scoped: ScopedMemory, query: str) -> None:
-    matches = scoped.retrieve(query, mode=RetrievalMode.HYBRID, top_k=3)
-    print()
+def _build_system_prompt(matches: list) -> str:
     if not matches:
-        print("  [memory context]  no relevant memories")
+        return "You are a helpful assistant with a persistent memory layer. No prior memories exist for this user yet."
+    lines = ["You are a helpful assistant with a persistent memory layer. Here is what you know about this user:"]
+    for m in matches:
+        label = TYPE_LABELS[m.memory_type].strip()
+        lines.append(f"- [{label}] {m.content}")
+    lines.append("\nUse this context to personalise your responses. Do not repeat the memory list back unless asked.")
+    return "\n".join(lines)
+
+
+def _chat(
+    scoped: ScopedMemory,
+    session_id: object,
+    user_input: str,
+    history: list,
+    client: object,
+) -> str:
+    matches = scoped.retrieve(user_input, mode=RetrievalMode.HYBRID, top_k=5)
+    if matches:
+        labels = ", ".join(TYPE_LABELS[m.memory_type].strip() for m in matches)
+        print(f"\n  [memory]  {len(matches)} relevant memories ({labels})")
     else:
-        print(f"  [memory context]  top-{len(matches)} matches")
-        for memory in matches:
-            label = TYPE_LABELS[memory.memory_type].strip()
-            print(f"    - [{label}] {memory.content}")
-    print()
+        print("\n  [memory]  no prior memories")
+
+    system = _build_system_prompt(matches)
+    history.append({"role": "user", "content": user_input})
+
+    response = client.chat.complete(
+        model="mistral-small-latest",
+        messages=[{"role": "system", "content": system}] + history,
+    )
+    reply = response.choices[0].message.content
+    history.append({"role": "assistant", "content": reply})
+
+    scoped.add_message(session_id, "user", user_input)
+    scoped.add_message(session_id, "assistant", reply)
+
+    return reply
 
 
 def main() -> None:
@@ -230,6 +250,7 @@ def main() -> None:
     _require_env("GITHUB_CLIENT_SECRET")
     _require_env("GITHUB_CALLBACK_URL")
     _require_env("SESSION_SECRET")
+    mistral_key = _require_env("Embedding_Model_API")
 
     _refresh_auth_module_config()
 
@@ -255,10 +276,15 @@ def main() -> None:
     user_label = user.name or user.email or str(user.id)
     print(f"\nLogged in as {user_label}")
 
+    from mistralai import Mistral
+    client = Mistral(api_key=mistral_key)
+
     scoped = ScopedMemory(user)
     session_id = IngestService(memorysql_api._conn, memorysql_api._embedder).insert_session(user.id)
 
     _print_header(user_label, embedder.name)
+
+    history: list[dict] = []
 
     while True:
         try:
@@ -285,7 +311,8 @@ def main() -> None:
             _remember(scoped, payload)
             continue
 
-        _show_context(scoped, user_input)
+        reply = _chat(scoped, session_id, user_input, history, client)
+        print(f"\nassistant: {reply}\n")
 
 
 if __name__ == "__main__":
