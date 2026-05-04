@@ -38,9 +38,10 @@ from memorysql.types import MemoryType
 
 
 # Cosine-similarity threshold above which two episodic memories are
-# considered near-duplicates and grouped into the same cluster. 0.85
-# matches the threshold called out in the v1.5 plan for consolidation.
-_CONSOLIDATION_SIMILARITY_THRESHOLD: float = 0.85
+# considered near-duplicates and grouped into the same cluster. 0.7
+# captures memories on the same topic phrased differently, not just
+# near-identical sentences.
+_CONSOLIDATION_SIMILARITY_THRESHOLD: float = 0.70
 
 # Stale-row threshold for `evict()`. A memory is stale if it was never
 # touched (`last_accessed_at IS NULL`) AND was created more than this

@@ -74,6 +74,10 @@ TYPE_LABELS = {
     MemoryType.PROCEDURAL:  "PROCEDURAL ",
 }
 
+# Rough token estimator: Mistral tokeniser averages ~4 chars/token.
+def _estimate_tokens(text: str) -> int:
+    return max(1, len(text) // 4)
+
 
 # ---------------------------------------------------------------------------
 # Setup
@@ -195,22 +199,37 @@ def _extract_memories(conversation: list[dict], client: object) -> list[tuple[Me
         f"{m['role'].upper()}: {m['content']}" for m in conversation
     )
 
-    prompt = f"""You are extracting memories about THE USER (the human) from a conversation to store for future sessions.
-Be selective - only store what will genuinely help future interactions.
+    prompt = f"""You are extracting memories about THE USER (the human) from a conversation.
+Only extract what the user explicitly stated. Never infer or assume.
 
 Return each memory on its own line in exactly this format:
-  SEMANTIC: <fact>      (stable personal facts about the USER: their name, job, location, domain expertise, background)
-  EPISODIC: <fact>      (tool/approach outcomes for THIS USER - format: "For [problem type]: [X] failed/worked. Prefer [Y].")
-  PROCEDURAL: <fact>    (how THIS USER prefers to be spoken to - inferred from their reactions, not stated directly)
+  SEMANTIC: <fact>
+  EPISODIC: <fact>
+  PROCEDURAL: <fact>
 
-Rules:
-- Extract facts about THE USER ONLY. Never store facts about the AI assistant, its role, its persona, or its behavior.
-- SEMANTIC: personal facts only (name, job title, location, expertise). Problem solutions are NOT semantic.
-- EPISODIC: tool/library/approach outcomes only. Format as routing hints for future problem-solving. Never personal events.
-- PROCEDURAL: inferred from how the user reacted (corrected verbosity, asked for brevity, etc). Never stated preferences.
-- Maximum 2 of each type. Omit a type entirely if nothing worth storing.
-- If you cannot identify facts that clearly belong to one type, omit that type entirely.
-- Do not store anything intrusive or that would feel out of place in a future unrelated conversation.
+TYPE RULES — apply strictly:
+
+SEMANTIC — stable personal facts the USER explicitly stated about themselves:
+  Valid: name, job title, company, city, tools/languages they said they use
+  Invalid: domain expertise inferred from topics asked about ("user is a TV expert" is wrong just because they asked about TVs)
+  Invalid: anything about what the AI said, did, or its persona/role
+
+EPISODIC — specific problem/outcome routing hints, only when user confirmed a result:
+  Format: "For [problem type]: [approach X] worked/failed. Prefer [Y] next time."
+  Valid: user described a problem AND confirmed an outcome (said it worked, said it failed)
+  Invalid: general advice the AI gave that the user never confirmed
+  Invalid: "user asked about X" — asking is not an outcome
+
+PROCEDURAL — how the user prefers to be spoken to, ONLY from explicit user corrections:
+  Valid: user said "stop being verbose", "give me bullet points", "be more brief", or corrected the AI's tone/style
+  Invalid: anything inferred from what the AI chose to do — if the AI gave step-by-step advice and the user did not react, do NOT store "user prefers step-by-step"
+  Invalid: AI roleplay or persona adopted during the conversation — "user prefers pirate style" is wrong if the AI invented the style
+  Rule: if the user did not explicitly push back or request a style change, omit PROCEDURAL entirely
+
+GLOBAL RULES:
+- Maximum 2 of each type. Omit a type completely if nothing clearly qualifies.
+- When in doubt, omit. A missing memory is better than a wrong one.
+- Never store anything that would feel intrusive in a future unrelated conversation.
 
 Conversation:
 {transcript}"""
@@ -318,7 +337,7 @@ def main() -> None:
               f"{counts['procedural']} procedural")
         print("  Session 2 - the AI already knows you.")
 
-    print(f"  Commands  : /memories  /quit")
+    print(f"  Commands  : /memories  /clear-memories  /quit")
     print(SEP)
     print()
 
@@ -359,6 +378,19 @@ def main() -> None:
             print()
             continue
 
+        if user_input == "/clear-memories":
+            from memorysql import api as _api_ref
+            with _api_ref._conn.cursor() as cur:
+                cur.execute("DELETE FROM memories WHERE user_id = %s", (user_id,))
+                deleted = cur.rowcount
+            _api_ref._conn.commit()
+            print(f"\n{SEP}")
+            print(f"  Cleared {deleted} memories for this user.")
+            print(f"  Run /memories to confirm.")
+            print(SEP)
+            print()
+            continue
+
         # ------------------------------------------------------------------
         # Step 1: retrieve semantic + procedural context (system prompt)
         # ------------------------------------------------------------------
@@ -372,24 +404,30 @@ def main() -> None:
         episodic_routes = _retrieve_episodic_routing(user_input, user_id)
 
         # ------------------------------------------------------------------
-        # Step 3: show what memory is doing
+        # Step 3: show what memory is doing + token overhead
         # ------------------------------------------------------------------
+        system_prompt = _build_system_prompt(context, episodic_routes)
+        memory_tokens = sum(_estimate_tokens(m.content) for m in semantic_proc + episodic_routes)
+        prompt_tokens = _estimate_tokens(system_prompt)
+
+        print()
         if semantic_proc or episodic_routes:
-            print()
             if semantic_proc:
-                print(f"  [memory] {len(semantic_proc)} semantic/procedural memories loaded")
+                print(f"  [memory]  {len(semantic_proc)} semantic/procedural "
+                      f"(~{sum(_estimate_tokens(m.content) for m in semantic_proc)} tokens)")
             if episodic_routes:
-                print(f"  [routing] past solution found for this problem type:")
+                print(f"  [routing] past solution found for this problem type "
+                      f"(~{sum(_estimate_tokens(m.content) for m in episodic_routes)} tokens):")
                 for m in episodic_routes:
                     print(f"            {m.content}")
+            print(f"  [context] system prompt: ~{prompt_tokens} tokens "
+                  f"(~{memory_tokens} from memories)")
         else:
-            print()
-            print("  [memory] no prior memories")
+            print("  [memory]  no prior memories  (~0 token overhead)")
 
         # ------------------------------------------------------------------
         # Step 4: call the LLM
         # ------------------------------------------------------------------
-        system_prompt = _build_system_prompt(context, episodic_routes)
         conversation.append({"role": "user", "content": user_input})
         messages = [{"role": "system", "content": system_prompt}] + conversation
 
