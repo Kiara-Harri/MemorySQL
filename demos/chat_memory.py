@@ -209,10 +209,12 @@ Return each memory on its own line in exactly this format:
 
 TYPE RULES — apply strictly:
 
-SEMANTIC — stable personal facts the USER explicitly stated about themselves:
-  Valid: name, job title, company, city, tools/languages they said they use
-  Invalid: domain expertise inferred from topics asked about ("user is a TV expert" is wrong just because they asked about TVs)
+SEMANTIC — WHO the user IS (identity facts, not preferences):
+  Valid: name, job title, company, city, nationality, programming languages they use professionally
+  Invalid: how they want the AI to write or speak — those go in PROCEDURAL, not here
+  Invalid: domain expertise inferred from topics asked about
   Invalid: anything about what the AI said, did, or its persona/role
+  Key test: would this fact be true about the user even in a face-to-face conversation with no AI involved? If yes -> SEMANTIC. If it's about how an AI should respond -> PROCEDURAL.
 
 EPISODIC — specific problem/outcome routing hints, only when user confirmed a result:
   Format: "For [problem type]: [approach X] worked/failed. Prefer [Y] next time."
@@ -220,11 +222,12 @@ EPISODIC — specific problem/outcome routing hints, only when user confirmed a 
   Invalid: general advice the AI gave that the user never confirmed
   Invalid: "user asked about X" — asking is not an outcome
 
-PROCEDURAL — how the user prefers to be spoken to, ONLY from explicit user corrections:
-  Valid: user said "stop being verbose", "give me bullet points", "be more brief", or corrected the AI's tone/style
-  Invalid: anything inferred from what the AI chose to do — if the AI gave step-by-step advice and the user did not react, do NOT store "user prefers step-by-step"
-  Invalid: AI roleplay or persona adopted during the conversation — "user prefers pirate style" is wrong if the AI invented the style
-  Rule: if the user did not explicitly push back or request a style change, omit PROCEDURAL entirely
+PROCEDURAL — HOW the user wants the AI to write/speak:
+  This is the correct type for: language variety (UK English), punctuation rules, response length, formatting, tone corrections.
+  Valid: user corrected spelling/punctuation style, requested shorter responses, specified a language variant (UK vs US English), said "use bullet points", "avoid hyphens", "be more concise"
+  Invalid: anything inferred from what the AI chose to do unprompted
+  Invalid: AI roleplay personas the AI invented
+  Rule: if the user never pushed back or requested a style change, omit PROCEDURAL entirely
 
 GLOBAL RULES:
 - Maximum 2 of each type. Omit a type completely if nothing clearly qualifies.
