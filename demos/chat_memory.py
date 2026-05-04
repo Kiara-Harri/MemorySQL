@@ -255,6 +255,15 @@ Conversation:
                     results.append((mtype, content))
                 break
 
+    # Enforce single SEMANTIC: merge all fragments into one sentence.
+    # The LLM reliably splits facts across lines despite prompt instructions.
+    semantic_parts = [c for t, c in results if t == MemoryType.SEMANTIC]
+    rest = [(t, c) for t, c in results if t != MemoryType.SEMANTIC]
+    if len(semantic_parts) > 1:
+        results = [(MemoryType.SEMANTIC, " ".join(semantic_parts))] + rest
+    else:
+        results = [(MemoryType.SEMANTIC, semantic_parts[0])] + rest if semantic_parts else rest
+
     return results
 
 
