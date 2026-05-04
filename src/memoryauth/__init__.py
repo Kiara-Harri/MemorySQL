@@ -21,13 +21,13 @@ from memoryauth.memory import ScopedMemory
 from memoryauth.types import User
 
 __all__ = [
-    "User",
-    "MemoryAuthError",
     "AuthenticationError",
-    "InvalidTokenError",
-    "UserNotFoundError",
     "CSRFStateError",
+    "InvalidTokenError",
+    "MemoryAuthError",
+    "ScopedMemory",
+    "User",
+    "UserNotFoundError",
     "auth",
     "users",
-    "ScopedMemory",
 ]
