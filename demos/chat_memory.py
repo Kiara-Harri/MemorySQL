@@ -352,11 +352,14 @@ def main() -> None:
         if not user_input:
             continue
 
-        if user_input == "/quit":
+        # Normalise: strip again + lower for command matching
+        cmd = user_input.strip().lower()
+
+        if cmd == "/quit":
             _close_session(session_id, user_id, conversation, client)
             break
 
-        if user_input == "/memories":
+        if cmd == "/memories":
             all_mems = memorysql.retrieve(
                 "", user_id, mode=RetrievalMode.RECENCY, top_k=200
             )
@@ -378,7 +381,7 @@ def main() -> None:
             print()
             continue
 
-        if user_input in ("/clear-memories", "/clear"):
+        if cmd in ("/clear-memories", "/clear"):
             print(f"\n{SEP}")
             try:
                 from memorysql import api as _api_ref
