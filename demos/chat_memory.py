@@ -210,11 +210,13 @@ Return each memory on its own line in exactly this format:
 TYPE RULES — apply strictly:
 
 SEMANTIC — WHO the user IS (identity facts, not preferences):
-  Valid: name, job title, company, city, nationality, programming languages they use professionally
+  Write at most 1 SEMANTIC entry. Combine all identity facts into a single sentence.
+  Example: "Tom is a senior backend engineer at a payments company in London. Uses Python, Go, and Postgres."
+  Valid content: name, job title, company, city, nationality, tech stack they said they use professionally
   Invalid: how they want the AI to write or speak — those go in PROCEDURAL, not here
   Invalid: domain expertise inferred from topics asked about
   Invalid: anything about what the AI said, did, or its persona/role
-  Key test: would this fact be true about the user even in a face-to-face conversation with no AI involved? If yes -> SEMANTIC. If it's about how an AI should respond -> PROCEDURAL.
+  Key test: would this fact be true about the user in a face-to-face conversation with no AI? If yes -> SEMANTIC. If it's about how an AI should respond -> PROCEDURAL.
 
 EPISODIC — specific problem/outcome routing hints, only when user confirmed a result:
   Format: "For [problem type]: [approach X] worked/failed. Prefer [Y] next time."
