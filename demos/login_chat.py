@@ -205,6 +205,10 @@ def _remember(scoped: ScopedMemory, text: str, client: object) -> None:
             return r.choices[0].message.content
 
         mtype = workers.classify_memory(text, llm)
+        contradicting_id = workers.find_contradiction(text, scoped._user.id, mtype)
+        if contradicting_id:
+            workers._delete_memory(contradicting_id)
+            print(f"  Replaced contradicting memory ({contradicting_id})")
         memory_id = scoped.add_memory(text, mtype)
         print(f"  Stored {mtype.value.upper()} memory")
         print(f"    id   : {memory_id}")

@@ -513,10 +513,59 @@ def extract_memories(session_id: UUID, llm: Callable[[str], str]) -> list[UUID]:
     for mtype, content in candidates:
         if dedupe_check(content, user_id):
             continue
+        contradicting_id = find_contradiction(content, user_id, mtype)
+        if contradicting_id:
+            _delete_memory(contradicting_id)
         new_ids.append(api.add_memory(user_id, content, mtype))
 
     consolidate(user_id)
     return new_ids
+
+
+# ---------------------------------------------------------------------------
+# find_contradiction
+# ---------------------------------------------------------------------------
+
+
+def find_contradiction(content: str, user_id: UUID, memory_type: MemoryType) -> UUID | None:
+    """Return the id of an existing memory that contradicts `content`, or None.
+
+    Uses cosine similarity: a negative value (distance > 1 in pgvector terms)
+    means the new embedding points in the opposite semantic direction to an
+    existing one — a strong signal of contradiction. Only memories of the
+    same `memory_type` are compared; cross-type contradictions are not checked.
+
+    If a contradicting memory is found, the caller should delete it before
+    storing the new content so the contradiction does not accumulate.
+    """
+    conn, embedder = _state()
+    query_vector = embedder.embed(content)
+
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT id FROM memories "
+                "WHERE user_id = %s AND memory_type = %s "
+                "AND (1.0 - (embedding <=> %s::vector)) < 0 "
+                "LIMIT 1",
+                (user_id, memory_type.value, query_vector),
+            )
+            row = cur.fetchone()
+    except psycopg.Error as exc:
+        raise MemorySQLError(f"find_contradiction failed: {exc}") from exc
+
+    return row[0] if row is not None else None
+
+
+def _delete_memory(memory_id: UUID) -> None:
+    conn, _ = _state()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("DELETE FROM memories WHERE id = %s", (memory_id,))
+        conn.commit()
+    except psycopg.Error as exc:
+        conn.rollback()
+        raise MemorySQLError(f"contradiction delete failed: {exc}") from exc
 
 
 # ---------------------------------------------------------------------------
