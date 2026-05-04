@@ -195,19 +195,22 @@ def _extract_memories(conversation: list[dict], client: object) -> list[tuple[Me
         f"{m['role'].upper()}: {m['content']}" for m in conversation
     )
 
-    prompt = f"""You are extracting memories from a conversation to store for future sessions.
+    prompt = f"""You are extracting memories about THE USER (the human) from a conversation to store for future sessions.
 Be selective - only store what will genuinely help future interactions.
 
 Return each memory on its own line in exactly this format:
-  SEMANTIC: <fact>      (stable facts: name, role, tech stack, background)
-  EPISODIC: <fact>      (tool/approach outcomes ONLY - format: "For [problem type]: [X] failed/worked. Prefer [Y].")
-  PROCEDURAL: <fact>    (how they prefer to be spoken to - inferred from their reactions)
+  SEMANTIC: <fact>      (stable personal facts about the USER: their name, job, location, domain expertise, background)
+  EPISODIC: <fact>      (tool/approach outcomes for THIS USER - format: "For [problem type]: [X] failed/worked. Prefer [Y].")
+  PROCEDURAL: <fact>    (how THIS USER prefers to be spoken to - inferred from their reactions, not stated directly)
 
 Rules:
-- EPISODIC is for agent routing - tools, libraries, approaches, solutions. Never personal events.
-- PROCEDURAL is inferred behaviour, not something they stated directly.
+- Extract facts about THE USER ONLY. Never store facts about the AI assistant, its role, its persona, or its behavior.
+- SEMANTIC: personal facts only (name, job title, location, expertise). Problem solutions are NOT semantic.
+- EPISODIC: tool/library/approach outcomes only. Format as routing hints for future problem-solving. Never personal events.
+- PROCEDURAL: inferred from how the user reacted (corrected verbosity, asked for brevity, etc). Never stated preferences.
 - Maximum 2 of each type. Omit a type entirely if nothing worth storing.
-- Do not store anything that would feel intrusive in a future unrelated conversation.
+- If you cannot identify facts that clearly belong to one type, omit that type entirely.
+- Do not store anything intrusive or that would feel out of place in a future unrelated conversation.
 
 Conversation:
 {transcript}"""
@@ -252,11 +255,19 @@ def _close_session(
     memories = _extract_memories(conversation, client)
 
     if memories:
+        stored = 0
         for mtype, content in memories:
+            if workers.dedupe_check(content, user_id):
+                label = TYPE_LABELS[mtype]
+                print(f"  [{label}] (skipped - near-duplicate exists)")
+                continue
             mid = memorysql.add_memory(user_id, content, mtype)
             label = TYPE_LABELS[mtype]
             print(f"  [{label}] {content}")
             print(f"            id={mid}")
+            stored += 1
+        if stored == 0:
+            print("  All extracted memories were near-duplicates of existing ones.")
     else:
         print("  Nothing worth storing from this session.")
 
@@ -339,7 +350,11 @@ def main() -> None:
                     if group:
                         print(f"  {TYPE_LABELS[mtype].strip()}:")
                         for m in group:
-                            print(f"    - {m.content}")
+                            lines = [l for l in m.content.splitlines() if l.strip()]
+                            if lines:
+                                print(f"    - {lines[0]}")
+                                for line in lines[1:]:
+                                    print(f"      {line}")
             print(SEP)
             print()
             continue
