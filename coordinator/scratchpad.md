@@ -57,7 +57,10 @@ All stubs implemented: auth.py, users.py, memory.py, extras/fastapi.py, extras/f
 C1-C5 all satisfied. Connection seam for ScopedMemory ownership checks uses memorysql.api._require_configured().
 
 ### Phase 5 — Tests
-Status: PENDING
+Status: COMPLETE
+
+Output: tests/test_memoryauth_security.py — 9 tests, C1-C5 + JWT replay attack surface.
+5 pass without DB; 4 skip when MEMORYSQL_TEST_DSN unset (same as existing suite).
 
 ### Phase 6 — Execution
 Status: PENDING
