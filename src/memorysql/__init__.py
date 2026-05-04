@@ -1,7 +1,8 @@
 """MemorySQL — a Postgres-based memory layer for AI agents.
 
-Public API surface (Phase 2 stubs — bodies arrive in Phase 4):
+Public API surface:
 
+  - configure         (set DSN and embedder — call once before anything else)
   - add_message       (record a chat turn under a session)
   - add_memory        (write a long-term memory under a user)
   - retrieve          (recency / semantic / hybrid retrieval)
@@ -10,9 +11,11 @@ Public API surface (Phase 2 stubs — bodies arrive in Phase 4):
   - end_session       (close a session — enables summarise / promote)
   - turn              (context manager: retrieve on enter, write on exit)
 
+Types live in memorysql.types: MemoryType, RetrievalMode, Memory, Session, Message.
+Workers live in memorysql.workers: consolidate, evict, summarize, dedupe_check, promote.
+
 Per plan §1.5 (Pattern A), this package imports nothing from any LLM SDK.
-The user owns their LLM call; MemorySQL exposes operations that wrap
-around it.
+The user owns their LLM call; MemorySQL exposes operations that wrap around it.
 """
 
 from memorysql.api import (
