@@ -337,7 +337,7 @@ def main() -> None:
               f"{counts['procedural']} procedural")
         print("  Session 2 - the AI already knows you.")
 
-    print(f"  Commands  : /memories  /clear-memories  /quit")
+    print(f"  Commands  : /memories  /clear  /quit")
     print(SEP)
     print()
 
@@ -378,15 +378,24 @@ def main() -> None:
             print()
             continue
 
-        if user_input == "/clear-memories":
-            from memorysql import api as _api_ref
-            with _api_ref._conn.cursor() as cur:
-                cur.execute("DELETE FROM memories WHERE user_id = %s", (user_id,))
-                deleted = cur.rowcount
-            _api_ref._conn.commit()
+        if user_input in ("/clear-memories", "/clear"):
             print(f"\n{SEP}")
-            print(f"  Cleared {deleted} memories for this user.")
-            print(f"  Run /memories to confirm.")
+            try:
+                from memorysql import api as _api_ref
+                conn = _api_ref._conn
+                if conn is None:
+                    print("  Error: DB connection not initialised.")
+                else:
+                    conn.rollback()  # clear any failed transaction state first
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            "DELETE FROM memories WHERE user_id = %s", (user_id,)
+                        )
+                        deleted = cur.rowcount
+                    conn.commit()
+                    print(f"  Cleared {deleted} memories. Run /memories to confirm.")
+            except Exception as exc:
+                print(f"  Error clearing memories: {exc}")
             print(SEP)
             print()
             continue
