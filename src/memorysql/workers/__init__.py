@@ -520,6 +520,37 @@ def extract_memories(session_id: UUID, llm: Callable[[str], str]) -> list[UUID]:
 
 
 # ---------------------------------------------------------------------------
+# classify_memory
+# ---------------------------------------------------------------------------
+
+_CLASSIFY_PROMPT = """\
+Classify the following text into exactly one memory type.
+
+SEMANTIC   — a fact about who the user IS (name, job, location, tech stack)
+EPISODIC   — a problem/outcome pair ("X worked", "Y failed")
+PROCEDURAL — how the user wants the AI to write or respond (style, tone, language)
+
+Reply with a single word: SEMANTIC, EPISODIC, or PROCEDURAL.
+
+Text: {content}"""
+
+
+def classify_memory(content: str, llm: Callable[[str], str]) -> MemoryType:
+    """Ask the LLM to classify a single piece of text into SEMANTIC / EPISODIC / PROCEDURAL.
+
+    Defaults to SEMANTIC if the response cannot be parsed. The caller
+    supplies `llm` — a `(prompt: str) -> str` callable wrapping their
+    model client.
+    """
+    response = llm(_CLASSIFY_PROMPT.format(content=content)).strip().upper()
+    if "EPISODIC" in response:
+        return MemoryType.EPISODIC
+    if "PROCEDURAL" in response:
+        return MemoryType.PROCEDURAL
+    return MemoryType.SEMANTIC
+
+
+# ---------------------------------------------------------------------------
 # promote
 # ---------------------------------------------------------------------------
 
