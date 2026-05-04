@@ -23,7 +23,6 @@ The existing options ask you to commit to a stack: LangChain memory, Letta's tie
 The memory layer has zero dependency on any LLM SDK. You own your LLM call. MemorySQL exposes six public operations — `add_message`, `add_memory`, `retrieve`, `consolidate`, `touch`, `end_session` — and you wire them around whichever SDK you already use. The first four are the read/write workhorses; `touch(memory_id)` explicitly marks a memory as useful (which affects what eviction can sweep later); `end_session(session_id)` explicitly closes a session (which lets session-end summarisation and promotion fire). Operations are *what you call*; they are distinct from the **four retrieval primitives** (storage, recency, semantic, hybrid) described further down — those are *retrieval modes* you select via `retrieve(mode=...)`, not separate methods.
 
 ```python
-# Intended API — not yet implemented (Phase 4 build)
 relevant = memory.retrieve(query=user_message, user_id="sam", top_k=5)
 response = client.chat.completions.create(...)   # your SDK, your call
 memory.add_message(session_id=..., role="user", content=user_message)
@@ -86,23 +85,110 @@ Both diagrams are mutually consistent — every entity in the ER traces to a com
 
 ## Roadmap
 
-**v1 core (in progress).** The four retrieval primitives — storage, recency, semantic, hybrid — over a single-instance Postgres + pgvector. Mistral embeddings by default, any embedder you bring via the Protocol. Real-data tests against a real Postgres and a real embedding API. This is the bar for "demonstrably works."
+**v1 core (shipped).** The four retrieval primitives — storage, recency, semantic, hybrid — over a single-instance Postgres + pgvector. Mistral embeddings by default, any embedder you bring via the Protocol. Real-data tests against a real Postgres and a real embedding API.
 
-**v1.5 management features (next).** The five lifecycle features that turn a memory store into a memory *system*: promotion (session-end extraction of facts from messages), consolidation (clustering near-duplicate episodics into a high-confidence semantic memory — the headline feature), summarisation (rolling long sessions into a `sessions.summary` field), eviction (LRU-based, Ebbinghaus-inspired removal of stale memories), and deduplication (write-time check against existing embeddings). The v1 schema already has the columns these need — `consolidated_into_id`, `consolidated_from_ids`, `confidence`, `last_accessed_at`, `access_count`, `memory_type` — so v1.5 is additive, not a restructure.
+**v1.5 management features (shipped).** The five lifecycle features that turn a memory store into a memory *system*: promotion (session-end extraction of facts from messages), consolidation (clustering near-duplicate episodics into a high-confidence semantic memory — the headline feature), summarisation (rolling long sessions into a `sessions.summary` field), eviction (LRU-based, Ebbinghaus-inspired removal of stale memories), and deduplication (write-time check against existing embeddings). All five workers are shipped as plain callable functions. The v1 schema already has the columns these need — `consolidated_into_id`, `consolidated_from_ids`, `confidence`, `last_accessed_at`, `access_count`, `memory_type` — so v1.5 was additive, not a restructure.
 
 **v2 deferred (named, not built).** Failure-driven memory — the agent stores a procedural lesson when it gets corrected, so it doesn't repeat the mistake. Memory-injection security hardening following the Memory Injection Attacks paper ([arXiv 2503.03704](https://arxiv.org/abs/2503.03704)). Multi-tenant isolation via a `tenant_id` column and row-level security. Memory export/import. These are real features we want eventually; naming them here keeps them deliberate deferrals rather than accidental gaps.
 
 ## Status
 
-Phase 1 architecture complete (iterations 1 and 2 — see the iteration log for the design history); Phase 2 scaffolding (directory tree, stub modules, SQL migration) is next. **No runtime code yet.** The single source of truth for design decisions is [`docs/architecture/iteration-log.md`](docs/architecture/iteration-log.md), which records what changed each iteration and why, plus the open concerns flagged for review.
+v1 and v1.5 are complete and fully tested. The library ships six public operations, five lifecycle workers, and a full automated test suite covering every operation against a real Postgres + pgvector instance. The design history is in [`docs/architecture/iteration-log.md`](docs/architecture/iteration-log.md).
 
 ## Using with your SDK
 
-*TBD — produced in Phase 7 once v1 lands. Will show 5-line examples for OpenAI, Anthropic, and LangChain demonstrating the same memory API across three different LLM calls.*
+MemorySQL has zero dependency on any LLM SDK. You wire it around whichever SDK you already use. The `turn()` context manager is the one-liner path; the six operations let you wire memory explicitly.
+
+### OpenAI
+
+```python
+from openai import OpenAI
+import memorysql
+from uuid import uuid4
+
+client = OpenAI()
+user_id, session_id = uuid4(), uuid4()
+
+with memorysql.turn(session_id, user_id, user_message) as turn:
+    context = "\n".join(m.content for m in turn.context)
+    response = client.chat.completions.create(
+        model="gpt-4o",
+        messages=[
+            {"role": "system", "content": f"Relevant memories:\n{context}"},
+            {"role": "user", "content": user_message},
+        ],
+    )
+    turn.record_assistant_response(response.choices[0].message.content)
+```
+
+### Anthropic
+
+```python
+import anthropic
+import memorysql
+from uuid import uuid4
+
+client = anthropic.Anthropic()
+user_id, session_id = uuid4(), uuid4()
+
+with memorysql.turn(session_id, user_id, user_message) as turn:
+    context = "\n".join(m.content for m in turn.context)
+    response = client.messages.create(
+        model="claude-opus-4-7",
+        max_tokens=1024,
+        system=f"Relevant memories:\n{context}",
+        messages=[{"role": "user", "content": user_message}],
+    )
+    turn.record_assistant_response(response.content[0].text)
+```
+
+### Without the context manager (explicit wiring)
+
+```python
+memorysql.add_message(session_id, "user", user_message)
+memories = memorysql.retrieve(user_message, user_id, top_k=5)
+context = "\n".join(m.content for m in memories)
+# ... make your LLM call with context ...
+memorysql.add_message(session_id, "assistant", assistant_response)
+```
 
 ## Install / quickstart
 
-*TBD — produced in Phase 7 once Docker compose + migrations land. Will require Postgres + pgvector + a Mistral API key (or any embedder you supply).*
+**Prerequisites:** Postgres 15+ with [pgvector](https://github.com/pgvector/pgvector) installed, and a Mistral API key (or any embedder you supply).
+
+```bash
+pip install memorysql
+```
+
+Run the migration to create the schema:
+
+```bash
+psql "$DATABASE_URL" -f migrations/0001_initial.sql
+```
+
+Then in Python:
+
+```python
+import memorysql
+from memorysql.embedder import MistralEmbedder
+
+memorysql.configure(
+    dsn="postgresql://user:password@localhost/mydb",
+    embedder=MistralEmbedder(api_key="your-mistral-key"),
+)
+```
+
+**Verify it works:**
+
+```python
+from uuid import uuid4
+from memorysql.types import MemoryType
+
+user_id = uuid4()
+memorysql.add_memory(user_id, "User is learning European geography", MemoryType.SEMANTIC)
+results = memorysql.retrieve("France geography", user_id, top_k=3)
+print(results[0].content)  # "User is learning European geography"
+```
 
 ## Future improvements
 
