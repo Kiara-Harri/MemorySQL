@@ -1,28 +1,48 @@
-# Coordinator scratchpad
+# Auth Layer — Coordinator Scratchpad
 
-> Per iter 2 resolution in `docs/architecture/iteration-log.md`, the
-> coordinator agent uses this plain-text file (not Postgres) as its
-> working memory across the build of MemorySQL. Build agents append
-> notes here; the coordinator reads it on each turn.
->
-> This file is the canonical home for build status, blockers, decisions,
-> and learnings during Phase 4. Phase 7 lifts the learnings into the
-> README's "Learnings" section per plan §14.
+## Resolved decisions (pre-Phase 1)
 
----
+1. Wrapper API: `ScopedMemory(memory, user)` context-binding
+2. JWT secret rotation: deferred to v1.5
+3. Demo: seeded users (no live GitHub OAuth required for demo recording)
+4. Coordinator memory backend: this file
 
-## Build status
+## Package location
 
-*Build not yet started — Phase 2 scaffolding produced 2026-05-03.*
+`src/memoryauth/` — separate importable package in the same repo and same Postgres schema as `memorysql`.
 
-## Open blockers
+## Phase log
 
-*None yet — Phase 4 has not started.*
+### Phase 1 — Architecture iteration
+Status: COMPLETE (pending user approval)
 
-## Decisions log
+Outputs:
+- `docs/architecture/auth-component-diagram.md`
+- `docs/architecture/auth-er-diagram.md`
 
-*None yet — first decisions land when Phase 3 signature locking begins.*
+Success criteria (from plan §8):
+- [x] Diagrams show all three security layers (auth -> JWT middleware -> FK enforcement)
+- [x] ER diagram shows `users`, `external_identities`, FK changes to `sessions` and `memories`
+- [x] Public API surface committed (ScopedMemory context-binding confirmed)
+- [x] Developer unfamiliar with project can describe system in one paragraph
 
-## Learnings during build
+### Phase 2 — Scaffolding
+Status: COMPLETE
 
-*None yet — captured continuously per plan §14 once Phase 4 is in flight.*
+### Phase 2.5 — Multi-agent review
+Status: PENDING
+
+### Phase 3 — Signatures locked
+Status: PENDING
+
+### Phase 4 — Build
+Status: PENDING
+
+### Phase 5 — Tests
+Status: PENDING
+
+### Phase 6 — Execution
+Status: PENDING
+
+### Phase 7 — Polish + demo
+Status: PENDING
