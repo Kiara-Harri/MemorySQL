@@ -133,25 +133,33 @@ def consolidate(user_id: UUID) -> list[UUID]:
 def touch(memory_id: UUID) -> None:
     """Set `last_accessed_at = NOW()` and increment `access_count` for the given id."""
     conn, _ = _require_configured()
-    with conn.cursor() as cur:
-        cur.execute(
-            "UPDATE memories "
-            "SET last_accessed_at = NOW(), access_count = access_count + 1 "
-            "WHERE id = %s",
-            (memory_id,),
-        )
-    conn.commit()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE memories "
+                "SET last_accessed_at = NOW(), access_count = access_count + 1 "
+                "WHERE id = %s",
+                (memory_id,),
+            )
+        conn.commit()
+    except psycopg.Error as exc:
+        conn.rollback()
+        raise MemorySQLError(f"touch failed: {exc}") from exc
 
 
 def end_session(session_id: UUID) -> None:
     """Set `sessions.ended_at = NOW()`; enables summarise / promote to fire."""
     conn, _ = _require_configured()
-    with conn.cursor() as cur:
-        cur.execute(
-            "UPDATE sessions SET ended_at = NOW() WHERE id = %s",
-            (session_id,),
-        )
-    conn.commit()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "UPDATE sessions SET ended_at = NOW() WHERE id = %s",
+                (session_id,),
+            )
+        conn.commit()
+    except psycopg.Error as exc:
+        conn.rollback()
+        raise MemorySQLError(f"end_session failed: {exc}") from exc
 
 
 # ---------------------------------------------------------------------------
