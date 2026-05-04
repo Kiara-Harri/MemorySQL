@@ -276,7 +276,7 @@ def main() -> None:
     user_label = user.name or user.email or str(user.id)
     print(f"\nLogged in as {user_label}")
 
-    from mistralai import Mistral
+    from mistralai.client import Mistral
     client = Mistral(api_key=mistral_key)
 
     scoped = ScopedMemory(user)
