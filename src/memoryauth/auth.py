@@ -35,7 +35,11 @@ from memoryauth.types import User
 GITHUB_CLIENT_ID: str = os.environ.get("GITHUB_CLIENT_ID", "")
 GITHUB_CLIENT_SECRET: str = os.environ.get("GITHUB_CLIENT_SECRET", "")
 GITHUB_CALLBACK_URL: str = os.environ.get("GITHUB_CALLBACK_URL", "")
-SESSION_SECRET: str = os.environ.get("SESSION_SECRET", "")
+# Phase 2.5 review (R11): default is None, not "". HS256 with an empty string
+# is effectively unsigned. Phase 4 implementations of create_session_token and
+# verify_session_token must check `if not SESSION_SECRET` and raise RuntimeError
+# before any jwt call. Tests override with monkeypatch.setattr(auth, "SESSION_SECRET", "...").
+SESSION_SECRET: str | None = os.environ.get("SESSION_SECRET") or None
 TOKEN_EXPIRY_DAYS: int = 7
 
 

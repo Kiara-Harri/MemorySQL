@@ -49,8 +49,10 @@ DROP TABLE external_identities;
 
 
 -- ---------------------------------------------------------------------------
--- 4. users
+-- 4. users  (drop partial unique index first, then table)
 -- ---------------------------------------------------------------------------
+
+DROP INDEX IF EXISTS users_email_unique;
 
 DROP TABLE users;
 

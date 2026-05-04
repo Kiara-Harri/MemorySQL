@@ -55,15 +55,30 @@ class ScopedMemory:
         raise NotImplementedError
 
     def add_message(self, session_id: UUID, role: str, content: str) -> UUID:
-        """Append a chat turn to a session belonging to the bound user."""
+        """Append a chat turn to a session belonging to the bound user.
+
+        # TODO Phase 4: verify session_id belongs to self._user.id before
+        # delegating. Query: SELECT user_id FROM sessions WHERE id = session_id.
+        # If absent or user_id != self._user.id raise MemoryAuthError (R19).
+        """
         raise NotImplementedError
 
     def touch(self, memory_id: UUID) -> None:
-        """Mark a memory as accessed; updates last_accessed_at + access_count."""
+        """Mark a memory as accessed; updates last_accessed_at + access_count.
+
+        # TODO Phase 4: verify memory_id belongs to self._user.id before
+        # delegating. Query: SELECT user_id FROM memories WHERE id = memory_id.
+        # If absent or user_id != self._user.id raise MemoryAuthError (R20).
+        """
         raise NotImplementedError
 
     def end_session(self, session_id: UUID) -> None:
-        """Mark a session as ended; sets sessions.ended_at = NOW()."""
+        """Mark a session as ended; sets sessions.ended_at = NOW().
+
+        # TODO Phase 4: verify session_id belongs to self._user.id before
+        # delegating. Query: SELECT user_id FROM sessions WHERE id = session_id.
+        # If absent or user_id != self._user.id raise MemoryAuthError (R20).
+        """
         raise NotImplementedError
 
 

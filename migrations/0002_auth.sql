@@ -24,6 +24,28 @@
 BEGIN;
 
 -- ---------------------------------------------------------------------------
+-- 0. Pre-flight guard (Phase 2.5 review — R15)
+-- ---------------------------------------------------------------------------
+-- This migration performs a destructive DROP COLUMN + ADD COLUMN on
+-- sessions.user_id and memories.user_id. It assumes a clean slate: no
+-- existing rows in either table. If rows exist the column data is
+-- unrecoverable after DROP COLUMN. This guard aborts the migration with a
+-- clear message rather than silently destroying data.
+
+DO $$
+BEGIN
+    IF (SELECT COUNT(*) FROM sessions) > 0
+    OR (SELECT COUNT(*) FROM memories) > 0 THEN
+        RAISE EXCEPTION
+            'Migration 0002 requires empty sessions and memories tables. '
+            'This migration performs a destructive column-type change '
+            '(DROP COLUMN + ADD COLUMN). Export and re-import existing rows '
+            'with valid user UUIDs before applying.';
+    END IF;
+END $$;
+
+
+-- ---------------------------------------------------------------------------
 -- 1. users
 -- ---------------------------------------------------------------------------
 -- The application's notion of a user. One row per human, created on first
@@ -37,6 +59,15 @@ CREATE TABLE users (
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     last_login_at   TIMESTAMPTZ NULL
 );
+
+-- Partial UNIQUE index on email (Phase 2.5 review — R24).
+-- Prevents two distinct users from sharing the same non-NULL email address,
+-- which would create a latent account-takeover path when multi-IdP email
+-- linking is introduced in v1.5. NULL emails (IdPs that do not expose email)
+-- are excluded from the constraint — multiple NULL rows are permitted.
+CREATE UNIQUE INDEX users_email_unique
+    ON users (email)
+    WHERE email IS NOT NULL;
 
 
 -- ---------------------------------------------------------------------------
