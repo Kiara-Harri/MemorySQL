@@ -100,6 +100,10 @@ files = ["src/memorysql", "src/memoryauth"]
 # Tests are intentionally NOT under strict mypy in Phase 2 — the test surface
 # uses real fixtures and dynamic pytest features that strict typing fights.
 
+[[tool.mypy.overrides]]
+module = ["fastapi", "fastapi.*", "flask", "flask.*"]
+ignore_missing_imports = true
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-ra --strict-markers"

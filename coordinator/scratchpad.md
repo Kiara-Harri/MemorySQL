@@ -63,7 +63,11 @@ Output: tests/test_memoryauth_security.py — 9 tests, C1-C5 + JWT replay attack
 5 pass without DB; 4 skip when MEMORYSQL_TEST_DSN unset (same as existing suite).
 
 ### Phase 6 — Execution
-Status: PENDING
+Status: COMPLETE
+
+45 passed, 51 skipped (all skips are DSN/API-key gated, not failures).
+mypy: no issues in 9 source files. ruff: all checks passed.
+Fix: pyproject.toml mypy overrides for fastapi/flask optional extras.
 
 ### Phase 7 — Polish + demo
 Status: PENDING
