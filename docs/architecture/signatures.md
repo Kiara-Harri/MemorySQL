@@ -244,7 +244,7 @@ class MistralEmbedder:
     def embed(self, text: str) -> list[float]: ...
 ```
 
-Default implementation. `api_key=None` falls back to `MISTRAL_API_KEY` env var. Install with `pip install memorysql[mistral]`.
+Default implementation. `api_key=None` falls back to `Embedding_Model_API` env var. Install with `pip install memorysql[mistral]`.
 
 ---
 

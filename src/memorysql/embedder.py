@@ -50,22 +50,21 @@ class Embedder(Protocol):
 class MistralEmbedder:
     """Default embedder backed by Mistral's `mistral-embed` API (dim=1024).
 
-    Reads `MISTRAL_API_KEY` from the environment by default; users can
-    pass an explicit api key. Phase 4 will implement `embed()` against
-    the `mistralai` client.
+    Reads `Embedding_Model_API` from the environment by default; users can
+    pass an explicit api key.
     """
 
     dim: int = 1024
     name: str = "mistral-embed"
 
     def __init__(self, api_key: str | None = None) -> None:
-        """Construct the embedder; api_key=None falls back to MISTRAL_API_KEY."""
+        """Construct the embedder; api_key=None falls back to Embedding_Model_API."""
         if api_key is None:
-            api_key = os.environ.get("MISTRAL_API_KEY")
+            api_key = os.environ.get("Embedding_Model_API")
         if api_key is None:
             raise EmbedderError(
                 "MistralEmbedder requires an api_key argument or the "
-                "MISTRAL_API_KEY environment variable to be set."
+                "Embedding_Model_API environment variable to be set."
             )
 
         from mistralai import Mistral

@@ -66,8 +66,8 @@ def cached_embedder() -> Any:
     the real Mistral API is hit at most once per unique string in the
     test session.
     """
-    if not os.environ.get("MISTRAL_API_KEY"):
-        pytest.skip("MISTRAL_API_KEY not set — embedder-backed tests skipped.")
+    if not os.environ.get("Embedding_Model_API"):
+        pytest.skip("Embedding_Model_API not set — embedder-backed tests skipped.")
 
     from memorysql.embedder import MistralEmbedder
 

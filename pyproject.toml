@@ -93,5 +93,5 @@ testpaths = ["tests"]
 addopts = "-ra --strict-markers"
 python_functions = ["test_*", "unit_test_*"]
 markers = [
-    "integration: tests that hit a real Postgres + real Mistral API (skipped without MISTRAL_API_KEY)",
+    "integration: tests that hit a real Postgres + real Mistral API (skipped without Embedding_Model_API)",
 ]

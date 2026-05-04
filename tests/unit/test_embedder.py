@@ -101,7 +101,7 @@ def test_mistral_embedder_constructs_with_explicit_key() -> None:
 def test_mistral_embedder_raises_without_key(monkeypatch: pytest.MonkeyPatch) -> None:
     """MistralEmbedder() without api_key or env var raises EmbedderError.
 
-    Tests:  with `MISTRAL_API_KEY` unset and no api_key argument, the
+    Tests:  with `Embedding_Model_API` unset and no api_key argument, the
             constructor raises `EmbedderError`.
     Covers: the "fail fast at configure time" guard — better a clear
             error at startup than a silent NoneType crash later.
@@ -111,7 +111,7 @@ def test_mistral_embedder_raises_without_key(monkeypatch: pytest.MonkeyPatch) ->
             docstring; regression would surface as a TypeError deep in
             the SDK rather than a typed MemorySQL exception.
     """
-    monkeypatch.delenv("MISTRAL_API_KEY", raising=False)
+    monkeypatch.delenv("Embedding_Model_API", raising=False)
 
     with pytest.raises(EmbedderError):
         MistralEmbedder(api_key=None)

@@ -17,7 +17,7 @@ for embeddings.
 Required environment variables:
   MEMORYSQL_TEST_DSN   — psycopg-compatible DSN, e.g.
                          postgresql://user:pass@localhost:5432/memorysql
-  MISTRAL_API_KEY      — Mistral AI API key (used only for embeddings)
+  Embedding_Model_API      — Mistral AI API key (used only for embeddings)
 """
 
 from __future__ import annotations
@@ -50,7 +50,7 @@ def _print_memory(index: int, mem: Memory) -> None:
 
 def main() -> None:
     dsn = _require_env("MEMORYSQL_TEST_DSN")
-    mistral_key = _require_env("MISTRAL_API_KEY")
+    mistral_key = _require_env("Embedding_Model_API")
 
     # ------------------------------------------------------------------
     # 1. Configure
