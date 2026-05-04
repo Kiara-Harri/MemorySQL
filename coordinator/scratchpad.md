@@ -45,7 +45,10 @@ Schema/code changes applied by Judge:
 - memory.py: TODO ownership-verification comments on add_message/touch/end_session (R19, R20)
 
 ### Phase 3 — Signatures locked
-Status: PENDING
+Status: COMPLETE
+
+Output: docs/memoryauth_signatures.md
+Covers all public names across 7 modules + Phase 4 constraints C1–C5.
 
 ### Phase 4 — Build
 Status: PENDING
