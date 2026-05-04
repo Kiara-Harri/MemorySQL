@@ -72,7 +72,7 @@ def _fetch_semantics(user_id: UUID) -> list[Memory]:
 
 def _print_episodic(mem: Memory, *, indent: str = "  ") -> None:
     consolidated = (
-        f"→ consolidated_into={mem.consolidated_into_id}"
+        f"-> consolidated_into={mem.consolidated_into_id}"
         if mem.consolidated_into_id
         else "(not yet consolidated)"
     )
@@ -190,7 +190,7 @@ def main() -> None:
     )
     print(
         f"\n  Result: {len(before_episodics)} episodics "
-        f"→ {len(new_semantic_ids)} new semantic memory(ies)"
+        f"-> {len(new_semantic_ids)} new semantic memory(ies)"
     )
 
     print("\n=== Demo complete ===\n")
