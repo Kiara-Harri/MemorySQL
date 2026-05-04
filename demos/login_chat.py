@@ -189,14 +189,24 @@ def _list_memories(scoped: ScopedMemory) -> None:
     print()
 
 
-def _remember(scoped: ScopedMemory, text: str) -> None:
+def _remember(scoped: ScopedMemory, text: str, client: object) -> None:
     text = text.strip()
     print(f"\n{SEP}")
     if not text:
         print("  Usage: /remember <text>")
     else:
-        memory_id = scoped.add_memory(text, MemoryType.SEMANTIC)
-        print(f"  Stored SEMANTIC memory")
+        from memorysql import workers
+
+        def llm(prompt: str) -> str:
+            r = client.chat.complete(  # type: ignore[union-attr]
+                model="mistral-small-latest",
+                messages=[{"role": "user", "content": prompt}],
+            )
+            return r.choices[0].message.content
+
+        mtype = workers.classify_memory(text, llm)
+        memory_id = scoped.add_memory(text, mtype)
+        print(f"  Stored {mtype.value.upper()} memory")
         print(f"    id   : {memory_id}")
         print(f"    text : {text}")
     print(SEP)
@@ -324,7 +334,7 @@ def main() -> None:
 
         if user_input.lower().startswith("/remember"):
             payload = user_input[len("/remember"):].strip()
-            _remember(scoped, payload)
+            _remember(scoped, payload, client)
             continue
 
         reply = _chat(scoped, session_id, user_input, history, client)
