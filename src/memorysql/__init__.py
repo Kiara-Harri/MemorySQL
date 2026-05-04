@@ -12,7 +12,7 @@ Public API surface:
   - turn              (context manager: retrieve on enter, write on exit)
 
 Types live in memorysql.types: MemoryType, RetrievalMode, Memory, Session, Message.
-Workers live in memorysql.workers: consolidate, evict, summarize, dedupe_check, promote.
+Workers live in memorysql.workers: consolidate, evict, summarize, dedupe_check, promote, extract_memories.
 
 Per plan §1.5 (Pattern A), this package imports nothing from any LLM SDK.
 The user owns their LLM call; MemorySQL exposes operations that wrap around it.
