@@ -120,12 +120,20 @@ def clean_db(db_connection: Any) -> Iterator[None]:
 def configured_db(db_connection: Any, clean_db: None) -> Iterator[None]:
     """Configure `memorysql` against the test DB with a `MockEmbedder`."""
     import memorysql
+    from memorysql import api
 
     memorysql.configure(
         dsn=os.environ["MEMORYSQL_TEST_DSN"],
         embedder=MockEmbedder(),
     )
     yield
+    # Close the connection opened by configure() so any open transaction
+    # releases its ACCESS SHARE locks before clean_db's TRUNCATE runs.
+    # psycopg rolls back open transactions on close.
+    if api._conn is not None:
+        api._conn.close()
+    api._conn = None
+    api._embedder = None
 
 
 # ---------------------------------------------------------------------------

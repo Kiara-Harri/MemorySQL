@@ -382,7 +382,7 @@ def dedupe_check(content: str, user_id: UUID) -> bool:
         with conn.cursor() as cur:
             cur.execute(
                 "SELECT 1 FROM memories "
-                "WHERE user_id = %s AND (embedding <=> %s) < %s "
+                "WHERE user_id = %s AND (embedding <=> %s::vector) < %s "
                 "LIMIT 1",
                 (user_id, query_vector, _DEDUPE_DISTANCE_THRESHOLD),
             )

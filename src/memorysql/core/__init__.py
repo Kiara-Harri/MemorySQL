@@ -183,12 +183,12 @@ class SemanticRetriever:
         )
 
         if memory_type is None:
-            sql = base_sql + " ORDER BY embedding <=> %s LIMIT %s"
+            sql = base_sql + " ORDER BY embedding <=> %s::vector LIMIT %s"
             params: tuple[Any, ...] = (user_id, query_vector, top_k)
         else:
             sql = (
                 base_sql
-                + " AND memory_type = %s ORDER BY embedding <=> %s LIMIT %s"
+                + " AND memory_type = %s ORDER BY embedding <=> %s::vector LIMIT %s"
             )
             params = (user_id, memory_type.value, query_vector, top_k)
 
@@ -245,10 +245,10 @@ class HybridRetriever:
             "           embedding_model, created_at, last_accessed_at,"
             "           access_count, consolidated_into_id,"
             "           consolidated_from_ids, confidence,"
-            "           (embedding <=> %s) AS semantic_distance"
+            "           (embedding <=> %s::vector) AS semantic_distance"
             "    FROM memories"
             f"    WHERE user_id = %s{type_filter}"
-            "    ORDER BY embedding <=> %s"
+            "    ORDER BY embedding <=> %s::vector"
             f"    LIMIT {_HYBRID_CANDIDATE_POOL}"
             ") "
             "SELECT id, user_id, content, memory_type, embedding,"
