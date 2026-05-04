@@ -296,9 +296,25 @@ def main() -> None:
             continue
 
         if user_input.lower() == "/quit":
-            scoped.end_session(session_id)
             print(f"\n{SEP}")
-            print("  Session ended. Goodbye.")
+            print("  End of session - extracting memories...")
+            print(SEP)
+
+            def llm(prompt: str) -> str:
+                r = client.chat.complete(
+                    model="mistral-small-latest",
+                    messages=[{"role": "user", "content": prompt}],
+                )
+                return r.choices[0].message.content
+
+            scoped.end_session(session_id)
+            from memorysql import workers
+            new_ids = workers.extract_memories(session_id, llm)
+            if new_ids:
+                print(f"  {len(new_ids)} new memories stored.")
+            else:
+                print("  Nothing new worth storing from this session.")
+            print(f"\n  Session saved. Log in again to continue with these memories.")
             print(SEP)
             break
 

@@ -285,31 +285,17 @@ def _close_session(
     print("  End of session - extracting memories...")
     print(SEP)
 
-    memories = _extract_memories(conversation, client)
-
-    if memories:
-        stored = 0
-        for mtype, content in memories:
-            if workers.dedupe_check(content, user_id):
-                label = TYPE_LABELS[mtype]
-                print(f"  [{label}] (skipped - near-duplicate exists)")
-                continue
-            mid = memorysql.add_memory(user_id, content, mtype)
-            label = TYPE_LABELS[mtype]
-            print(f"  [{label}] {content}")
-            print(f"            id={mid}")
-            stored += 1
-        if stored == 0:
-            print("  All extracted memories were near-duplicates of existing ones.")
-    else:
-        print("  Nothing worth storing from this session.")
-
-    # Consolidate near-duplicate episodics if any exist
-    new_semantic = workers.consolidate(user_id)
-    if new_semantic:
-        print(f"\n  Consolidation: {len(new_semantic)} episodic cluster(s) merged into semantic.")
+    def llm(prompt: str) -> str:
+        return _chat(client, [{"role": "user", "content": prompt}])
 
     memorysql.end_session(session_id)
+    new_ids = workers.extract_memories(session_id, llm)
+
+    if new_ids:
+        print(f"  {len(new_ids)} new memories stored.")
+    else:
+        print("  Nothing new worth storing from this session.")
+
     print(f"\n  Session saved. Run again to continue with these memories.")
     print(SEP)
 
