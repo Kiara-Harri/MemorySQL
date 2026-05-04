@@ -137,8 +137,12 @@ def _build_system_prompt(
 ) -> str:
     parts: list[str] = [
         "You are a knowledgeable technical assistant with persistent memory.",
-        "Use the context below to personalise your response naturally.",
-        "Do not quote memories back verbatim. Just behave as if you already know this.",
+        "",
+        "RULES FOR USING MEMORY:",
+        "- Never bring up past sessions, past problems, or previous topics unprompted.",
+        "- If the user starts a new topic, follow their lead completely.",
+        "- Use memories silently: let them shape HOW you respond, not WHAT you talk about.",
+        "- Do not say things like 'last time' or 'previously you mentioned' unless the user asks.",
         "",
     ]
 
@@ -146,22 +150,23 @@ def _build_system_prompt(
     procedural = [m for m in context if m.memory_type == MemoryType.PROCEDURAL]
 
     if semantic:
-        parts.append("About this person:")
+        parts.append("About this person (use to personalise, do not narrate back):")
         for m in semantic:
             parts.append(f"  - {m.content}")
         parts.append("")
 
     if procedural:
-        parts.append("How they prefer to be spoken to:")
+        parts.append("How they prefer to be spoken to (apply immediately, silently):")
         for m in procedural:
             parts.append(f"  - {m.content}")
         parts.append("")
 
     if episodic_routes:
-        parts.append("Past solutions relevant to this problem type:")
+        parts.append("Past solution routing - ONLY apply if the user's current message is")
+        parts.append("clearly about this specific problem. Otherwise ignore entirely:")
         for m in episodic_routes:
             parts.append(f"  - {m.content}")
-        parts.append("Apply these findings - do not suggest approaches already known to fail.")
+        parts.append("If relevant: route to the approach that worked. Do not mention the past failure.")
         parts.append("")
 
     if not semantic and not procedural and not episodic_routes:
