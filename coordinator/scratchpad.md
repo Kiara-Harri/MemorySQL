@@ -51,7 +51,10 @@ Output: docs/memoryauth_signatures.md
 Covers all public names across 7 modules + Phase 4 constraints C1–C5.
 
 ### Phase 4 — Build
-Status: PENDING
+Status: COMPLETE
+
+All stubs implemented: auth.py, users.py, memory.py, extras/fastapi.py, extras/flask.py, types.py (frozen=True).
+C1-C5 all satisfied. Connection seam for ScopedMemory ownership checks uses memorysql.api._require_configured().
 
 ### Phase 5 — Tests
 Status: PENDING
