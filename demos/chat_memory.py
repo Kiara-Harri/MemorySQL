@@ -61,10 +61,6 @@ TYPE_LABELS = {
     MemoryType.PROCEDURAL:  "PROCEDURAL ",
 }
 
-# Rough token estimator: Mistral tokeniser averages ~4 chars/token.
-def _estimate_tokens(text: str) -> int:
-    return max(1, len(text) // 4)
-
 
 # ---------------------------------------------------------------------------
 # Setup
