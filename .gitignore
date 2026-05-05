@@ -8,9 +8,10 @@
 docs/agent-memory-postgres-plan.md
 
 # -----------------------------------------------------------------------------
-# Machine-specific Claude Code permissions — not shared across machines
+# Claude Code — local settings and project instructions (personal workflow)
 # -----------------------------------------------------------------------------
 .claude/settings.local.json
+CLAUDE.md
 
 # -----------------------------------------------------------------------------
 # Python — bytecode and cache
