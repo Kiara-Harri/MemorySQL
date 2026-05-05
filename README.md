@@ -294,6 +294,108 @@ context = "\n".join(m.content for m in memories)
 memory.add_message(session_id, "assistant", assistant_response)
 ```
 
+## Adding to an existing app
+
+Two questions before you start:
+
+**Do you need a new Postgres?** No. The memory tables sit comfortably in your existing application database. Run one migration file against it and you're done.
+
+**Do you need the auth layer?** Only if MemorySQL is handling your login flow (GitHub OAuth + JWT sessions). If your app already authenticates users, skip it — pass your existing user IDs directly and MemorySQL never touches auth.
+
+### Step 1 — Install
+
+```bash
+pip install memorysql          # core only — bring your own embedder
+pip install memorysql[mistral] # includes the Mistral embedder
+```
+
+### Step 2 — Run the migration once
+
+Against your existing application database:
+
+```bash
+psql "$DATABASE_URL" -f schema/0001_initial.sql
+```
+
+This creates four tables (`sessions`, `messages`, `memories`, `deleted_memories`) and their indexes. Nothing else in your schema is touched.
+
+### Step 3 — Configure at app startup
+
+Call `memory.configure()` once when the process starts — not on every request. In FastAPI:
+
+```python
+import os
+from contextlib import asynccontextmanager
+from fastapi import FastAPI
+import memory
+from memory.embedding import MistralEmbedder
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    memory.configure(
+        dsn=os.environ["DATABASE_URL"],
+        embedder=MistralEmbedder(api_key=os.environ["MISTRAL_KEY"]),
+    )
+    yield
+
+app = FastAPI(lifespan=lifespan)
+```
+
+In a plain script or worker, call it at the top of `main()`.
+
+### Step 4 — Map your existing user IDs
+
+MemorySQL uses UUIDs. If your users already have UUID primary keys, use them directly. If they have integer or string IDs, generate a deterministic UUID once and it will be stable across restarts:
+
+```python
+import uuid
+
+def user_uuid(user_id: int | str) -> uuid.UUID:
+    return uuid.uuid5(uuid.NAMESPACE_URL, f"user:{user_id}")
+```
+
+The same `user_id` always produces the same UUID — no migration of your user table needed.
+
+### Step 5 — Wire three lines into your chat handler
+
+A `session_id` is one conversation thread, not one HTTP request — create it when the user opens a new chat and reuse it for every turn in that conversation.
+
+```python
+import memory
+from memory.types import RetrievalMode
+
+# Before your LLM call — fetch relevant context:
+memories = memory.retrieve(user_message, user_uuid(current_user.id), top_k=5)
+context = "\n".join(m.content for m in memories)
+
+# Your existing LLM call — pass context however your app already does it:
+reply = your_llm_call(user_message, system_context=context)
+
+# After the LLM call — record the turn:
+memory.add_message(session_id, "user", user_message)
+memory.add_message(session_id, "assistant", reply)
+```
+
+If you prefer a one-liner, the `turn()` context manager wraps the same three operations — see the [OpenAI and Anthropic examples](#using-with-your-sdk) above.
+
+### Step 6 — Close sessions and extract memories
+
+Call `memory.end_session(session_id)` when a conversation ends (user closes the chat, idle timeout fires, explicit logout). This stamps `ended_at` on the session, which the lifecycle workers use to know the conversation is complete.
+
+Optionally run `workers.extract_memories()` at session end to distil the conversation into durable long-term memories — these are what future sessions retrieve:
+
+```python
+from memory import workers
+
+memory.end_session(session_id)
+
+# Pass a callable that wraps your existing LLM — no new dependency:
+llm = lambda prompt: your_llm_call(prompt)
+new_memory_ids = workers.extract_memories(session_id, llm)
+```
+
+---
+
 ## Authentication layer (auth)
 
 `auth` is the security layer that turns single-user `memory` into a safely multi-user library. It adds GitHub OAuth login, signed JWT session tokens, a `users` / `external_identities` schema, and `ScopedMemory` — a context-binding wrapper that pre-scopes every memory call to one verified `User` so cross-user data leakage is structurally impossible at the database layer.
