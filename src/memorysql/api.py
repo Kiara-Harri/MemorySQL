@@ -215,6 +215,7 @@ def _row_to_memory(row: dict[str, Any]) -> Memory:
         consolidated_into_id=row["consolidated_into_id"],
         consolidated_from_ids=row["consolidated_from_ids"],
         confidence=row["confidence"],
+        score=row.get("score"),
     )
 
 

@@ -84,3 +84,4 @@ class Memory:
     consolidated_into_id: UUID | None
     consolidated_from_ids: list[UUID] | None
     confidence: int
+    score: float | None = None
