@@ -12,6 +12,7 @@ docs/agent-memory-postgres-plan.md
 # -----------------------------------------------------------------------------
 .claude/settings.local.json
 CLAUDE.md
+.claude
 
 # -----------------------------------------------------------------------------
 # Python — bytecode and cache

@@ -109,7 +109,7 @@ Embedding_Model_API=your-mistral-key
 **`chat_memory.py`** — Cross-session memory with automatic extraction. Run it twice: the second session starts knowing who you are.
 
 ```bash
-python demos/chat_memory.py
+python demos/chat/chat_memory.py
 ```
 
 Commands: `/memories`, `/clear`, `/quit`
@@ -117,7 +117,7 @@ Commands: `/memories`, `/clear`, `/quit`
 **`login_chat.py`** — Same as above but with GitHub OAuth for real user identity. Requires `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_CALLBACK_URL`, `SESSION_SECRET`.
 
 ```bash
-python demos/login_chat.py
+python demos/chat/login_chat.py
 ```
 
 Commands: `/memories`, `/remember <text>`, `/clear`, `/quit`
@@ -125,21 +125,21 @@ Commands: `/memories`, `/remember <text>`, `/clear`, `/quit`
 **`demo1_conversational.py`** — Minimal API usage: configure, store, retrieve in one script.
 
 ```bash
-python demos/demo1_conversational.py
+python demos/core/demo1_conversational.py
 ```
 
 **`demo2_consolidation.py`** — Shows `workers.consolidate()` merging near-duplicate episodic memories into a semantic memory.
 
 ```bash
-python demos/demo2_consolidation.py
+python demos/core/demo2_consolidation.py
 ```
 
 ## Building your own chat integration
 
-`demos/chat_helpers.py` is a standalone helper module for building memory-enabled Mistral chat loops. Import it directly:
+`demos/chat/chat_helpers.py` is a standalone helper module for building memory-enabled Mistral chat loops. Import it directly (run from the `demos/chat/` directory, or add it to your path):
 
 ```python
-from demos.chat_helpers import (
+from chat_helpers import (
     load_dotenv,
     load_procedural_context,
     build_system_prompt,
@@ -154,7 +154,7 @@ The key abstraction is `RecallFn = Callable[[str, int], list[Memory]]`. Wrap you
 
 ```python
 # Using the direct API
-recall_fn = lambda q, k: memorysql.retrieve(q, user_id, mode=RetrievalMode.HYBRID, top_k=k)
+recall_fn = lambda q, k: memory.retrieve(q, user_id, mode=RetrievalMode.HYBRID, top_k=k)
 
 # Using ScopedMemory (auth layer)
 recall_fn = lambda q, k: scoped.retrieve(q, mode=RetrievalMode.HYBRID, top_k=k)
@@ -163,26 +163,26 @@ recall_fn = lambda q, k: scoped.retrieve(q, mode=RetrievalMode.HYBRID, top_k=k)
 Then build your chat loop:
 
 ```python
-import memorysql
-from memorysql.embedder import MistralEmbedder
-from memorysql.types import RetrievalMode
-from demos.chat_helpers import (
+import memory
+from memory.embedding import MistralEmbedder
+from memory.types import RetrievalMode
+from chat_helpers import (
     load_procedural_context, build_system_prompt, run_chat_turn
 )
 from mistralai.client import Mistral
 from uuid import uuid4
 
-memorysql.configure(dsn=DSN, embedder=MistralEmbedder(api_key=MISTRAL_KEY))
+memory.configure(dsn=DSN, embedder=MistralEmbedder(api_key=MISTRAL_KEY))
 client = Mistral(api_key=MISTRAL_KEY)
 user_id = uuid4()
 
 # Load procedural preferences once — they go in the system prompt
-recency_fn = lambda k: memorysql.retrieve("", user_id, mode=RetrievalMode.RECENCY, top_k=k)
+recency_fn = lambda k: memory.retrieve("", user_id, mode=RetrievalMode.RECENCY, top_k=k)
 procedural = load_procedural_context(recency_fn)
 system_prompt = build_system_prompt(procedural)
 
 # Per-turn recall fn — semantic + episodic, fetched by the model on demand
-recall_fn = lambda q, k: memorysql.retrieve(q, user_id, mode=RetrievalMode.HYBRID, top_k=k)
+recall_fn = lambda q, k: memory.retrieve(q, user_id, mode=RetrievalMode.HYBRID, top_k=k)
 
 conversation = []
 turn_num = 0
@@ -210,16 +210,16 @@ pip install -e .
 Run the migration to create the schema:
 
 ```bash
-psql "$DATABASE_URL" -f migrations/0001_initial.sql
+psql "$DATABASE_URL" -f schema/0001_initial.sql
 ```
 
 Then in Python:
 
 ```python
-import memorysql
-from memorysql.embedder import MistralEmbedder
+import memory
+from memory.embedding import MistralEmbedder
 
-memorysql.configure(
+memory.configure(
     dsn="postgresql://user:password@localhost/mydb",
     embedder=MistralEmbedder(api_key="your-mistral-key"),
 )
@@ -229,11 +229,11 @@ memorysql.configure(
 
 ```python
 from uuid import uuid4
-from memorysql.types import MemoryType
+from memory.types import MemoryType
 
 user_id = uuid4()
-memorysql.add_memory(user_id, "User is learning European geography", MemoryType.SEMANTIC)
-results = memorysql.retrieve("France geography", user_id, top_k=3)
+memory.add_memory(user_id, "User is learning European geography", MemoryType.SEMANTIC)
+results = memory.retrieve("France geography", user_id, top_k=3)
 print(results[0].content)  # "User is learning European geography"
 ```
 
@@ -245,13 +245,13 @@ MemorySQL has zero dependency on any LLM SDK. You wire it around whichever SDK y
 
 ```python
 from openai import OpenAI
-import memorysql
+import memory
 from uuid import uuid4
 
 client = OpenAI()
 user_id, session_id = uuid4(), uuid4()
 
-with memorysql.turn(session_id, user_id, user_message) as turn:
+with memory.turn(session_id, user_id, user_message) as turn:
     context = "\n".join(m.content for m in turn.context)
     response = client.chat.completions.create(
         model="gpt-4o",
@@ -267,13 +267,13 @@ with memorysql.turn(session_id, user_id, user_message) as turn:
 
 ```python
 import anthropic
-import memorysql
+import memory
 from uuid import uuid4
 
 client = anthropic.Anthropic()
 user_id, session_id = uuid4(), uuid4()
 
-with memorysql.turn(session_id, user_id, user_message) as turn:
+with memory.turn(session_id, user_id, user_message) as turn:
     context = "\n".join(m.content for m in turn.context)
     response = client.messages.create(
         model="claude-opus-4-7",
@@ -287,16 +287,16 @@ with memorysql.turn(session_id, user_id, user_message) as turn:
 ### Without the context manager (explicit wiring)
 
 ```python
-memorysql.add_message(session_id, "user", user_message)
-memories = memorysql.retrieve(user_message, user_id, top_k=5)
+memory.add_message(session_id, "user", user_message)
+memories = memory.retrieve(user_message, user_id, top_k=5)
 context = "\n".join(m.content for m in memories)
 # ... make your LLM call with context ...
-memorysql.add_message(session_id, "assistant", assistant_response)
+memory.add_message(session_id, "assistant", assistant_response)
 ```
 
-## Authentication layer (memoryauth)
+## Authentication layer (auth)
 
-`memoryauth` is the security layer that turns single-user `memorysql` into a safely multi-user library. It adds GitHub OAuth login, signed JWT session tokens, a `users` / `external_identities` schema, and `ScopedMemory` — a context-binding wrapper that pre-scopes every memory call to one verified `User` so cross-user data leakage is structurally impossible at the database layer.
+`auth` is the security layer that turns single-user `memory` into a safely multi-user library. It adds GitHub OAuth login, signed JWT session tokens, a `users` / `external_identities` schema, and `ScopedMemory` — a context-binding wrapper that pre-scopes every memory call to one verified `User` so cross-user data leakage is structurally impossible at the database layer.
 
 Install the auth layer alongside your preferred framework helper:
 
@@ -309,7 +309,7 @@ pip install memorysql[auth-flask]
 Verify it works:
 
 ```bash
-python -c "from memoryauth import auth, ScopedMemory, User; print('OK')"
+python -c "from auth import providers, ScopedMemory, User; print('OK')"
 ```
 
 ```bash
@@ -320,15 +320,15 @@ uv run pytest tests/test_memoryauth_security.py -v -k "no_secret or frozen or st
 import os
 os.environ["SESSION_SECRET"] = "test-secret-not-real-padded-to-32b"
 from uuid import uuid4
-from memoryauth import auth
+from auth import providers
 user_id = uuid4()
-token = auth.create_session_token(user_id)
-claims = auth.verify_session_token(token)
+token = providers.create_session_token(user_id)
+claims = providers.verify_session_token(token)
 assert claims["sub"] == str(user_id)
 print("JWT roundtrip OK")
 ```
 
-For wiring details see [`INTEGRATION.md`](INTEGRATION.md); for the security-test argument see [`VALIDATION.md`](VALIDATION.md).
+For wiring details see [`docs/INTEGRATION.md`](docs/INTEGRATION.md); for the security-test argument see [`docs/VALIDATION.md`](docs/VALIDATION.md).
 
 ## Acknowledgements / inspiration
 
