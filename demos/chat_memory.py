@@ -249,6 +249,11 @@ def main() -> None:
             try:
                 deleted = chat_helpers.clear_memories(user_id)
                 print(f"  Cleared {deleted} memories. Run /memories to confirm.")
+                procedural = _load_procedural_context(user_id)
+                system_prompt = chat_helpers.build_system_prompt(
+                    procedural,
+                    persona="You are a knowledgeable technical assistant with persistent memory.",
+                )
             except Exception as exc:
                 print(f"  Error clearing memories: {exc}")
             print(SEP)

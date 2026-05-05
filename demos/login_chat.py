@@ -313,6 +313,9 @@ def main() -> None:
             try:
                 deleted = chat_helpers.clear_memories(scoped._user.id)
                 print(f"  Cleared {deleted} memories. Run /memories to confirm.")
+                recency_fn = lambda k: scoped.retrieve("", mode=RetrievalMode.RECENCY, top_k=k)
+                procedural = chat_helpers.load_procedural_context(recency_fn)
+                system_prompt = chat_helpers.build_system_prompt(procedural)
             except Exception as exc:
                 print(f"  Error clearing memories: {exc}")
             print(SEP)
