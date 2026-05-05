@@ -12,9 +12,9 @@ from __future__ import annotations
 
 from uuid import UUID
 
-import memorysql
-from memorysql import workers
-from memorysql.types import MemoryType
+import memory
+from memory import workers
+from memory.types import MemoryType
 
 
 # ---------------------------------------------------------------------------
@@ -28,7 +28,7 @@ def unit_test_dedupe_returns_false_when_empty(
 ) -> None:
     """Verify dedupe_check returns False for a user with no memories.
 
-    Tests: memorysql.workers.dedupe_check
+    Tests: memory.workers.dedupe_check
     Covers: empty-input edge case — no candidates means no near-duplicate.
     Why:    Pre-insert dedupe is the gate that prevents ingestion blow-up;
             it must fall through cleanly on a cold start.
@@ -46,14 +46,14 @@ def unit_test_dedupe_detects_identical_content(
 ) -> None:
     """Verify dedupe_check returns True when identical content already exists.
 
-    Tests: memorysql.workers.dedupe_check
+    Tests: memory.workers.dedupe_check
     Covers: positive detection — same string twice => MockEmbedder yields
             the same vector => cosine distance 0 < threshold 0.1 => True.
     Why:    Catches the "user just inserted X, here's X again" hot path;
             without this gate the memory store fills with duplicates.
     """
     # Arrange
-    memorysql.add_memory(
+    memory.add_memory(
         test_user_id, "Paris is the capital of France", MemoryType.SEMANTIC
     )
 
@@ -72,7 +72,7 @@ def unit_test_dedupe_ignores_different_content(
 ) -> None:
     """Verify dedupe_check returns False for genuinely different content.
 
-    Tests: memorysql.workers.dedupe_check
+    Tests: memory.workers.dedupe_check
     Covers: negative detection — distinct strings hash to distinct
             MockEmbedder vectors with cosine distance >> 0.1 => False.
     Why:    A trigger-happy dedupe that rejects different content would
@@ -81,7 +81,7 @@ def unit_test_dedupe_ignores_different_content(
             through.
     """
     # Arrange
-    memorysql.add_memory(
+    memory.add_memory(
         test_user_id,
         "Paris is the capital of France",
         MemoryType.SEMANTIC,
@@ -108,7 +108,7 @@ def unit_test_evict_moves_old_untouched_memory(
 ) -> None:
     """Verify evict() moves stale memories to deleted_memories and removes them.
 
-    Tests: memorysql.workers.evict
+    Tests: memory.workers.evict
     Covers: full eviction path — a memory with NULL last_accessed_at and
             created_at older than 30 days is moved to deleted_memories
             (deletion_reason='eviction') and deleted from memories.
@@ -118,7 +118,7 @@ def unit_test_evict_moves_old_untouched_memory(
     # Arrange — insert, then directly backdate created_at to simulate
     # a stale memory. Direct SQL is the only way to make a row "old"
     # without waiting 30 real days; this is a deliberate test fixture.
-    memory_id = memorysql.add_memory(
+    memory_id = memory.add_memory(
         test_user_id, "old fact", MemoryType.SEMANTIC
     )
     with db_connection.cursor() as cur:
@@ -156,14 +156,14 @@ def unit_test_evict_skips_recent_memory(
 ) -> None:
     """Verify evict() does NOT move a memory created moments ago.
 
-    Tests: memorysql.workers.evict
+    Tests: memory.workers.evict
     Covers: age-filter correctness — created_at is NOT older than 30 days,
             so the row stays in `memories` and evict() returns 0.
     Why:    Eviction must be conservative; a regression that evicted
             fresh rows would silently destroy useful data.
     """
     # Arrange
-    memory_id = memorysql.add_memory(
+    memory_id = memory.add_memory(
         test_user_id, "fresh fact", MemoryType.SEMANTIC
     )
 
@@ -186,7 +186,7 @@ def unit_test_evict_skips_touched_memory(
 ) -> None:
     """Verify evict() does NOT move a touched memory even when old.
 
-    Tests: memorysql.workers.evict
+    Tests: memory.workers.evict
     Covers: NULL filter correctness — touch() sets last_accessed_at, so
             the eviction filter (`WHERE last_accessed_at IS NULL ...`)
             excludes the row even after backdating created_at.
@@ -197,10 +197,10 @@ def unit_test_evict_skips_touched_memory(
     # Arrange — insert, touch, then backdate created_at to simulate a
     # memory that has been accessed but is also old. Direct SQL backdates
     # the row exactly as in the canonical eviction test above.
-    memory_id = memorysql.add_memory(
+    memory_id = memory.add_memory(
         test_user_id, "touched-but-old fact", MemoryType.SEMANTIC
     )
-    memorysql.touch(memory_id)
+    memory.touch(memory_id)
     with db_connection.cursor() as cur:
         cur.execute(
             "UPDATE memories SET created_at = NOW() - INTERVAL '31 days' "
@@ -232,7 +232,7 @@ def unit_test_consolidate_skips_when_below_two(
 ) -> None:
     """Verify consolidate returns [] when fewer than 2 episodics exist.
 
-    Tests: memorysql.workers.consolidate
+    Tests: memory.workers.consolidate
     Covers: short-circuit — len(rows) < 2 returns the empty list before
             any clustering work.
     Why:    Consolidation needs at least two candidates to form a cluster;
@@ -240,7 +240,7 @@ def unit_test_consolidate_skips_when_below_two(
             risks an empty-cluster bug downstream.
     """
     # Arrange
-    memorysql.add_memory(test_user_id, "single event", MemoryType.EPISODIC)
+    memory.add_memory(test_user_id, "single event", MemoryType.EPISODIC)
 
     # Act
     new_ids = workers.consolidate(test_user_id)
@@ -256,7 +256,7 @@ def unit_test_consolidate_clusters_identical_episodics(
 ) -> None:
     """Verify two identical-content episodics cluster into one semantic memory.
 
-    Tests: memorysql.workers.consolidate
+    Tests: memory.workers.consolidate
     Covers: full consolidation path — two episodics with identical text
             yield identical MockEmbedder vectors, cosine similarity 1.0,
             which exceeds the 0.85 threshold. Result: one new SEMANTIC
@@ -268,10 +268,10 @@ def unit_test_consolidate_clusters_identical_episodics(
             back-pointer update.
     """
     # Arrange — two identical episodics produce identical mock vectors.
-    first_id = memorysql.add_memory(
+    first_id = memory.add_memory(
         test_user_id, "the cat sat on the mat", MemoryType.EPISODIC
     )
-    second_id = memorysql.add_memory(
+    second_id = memory.add_memory(
         test_user_id, "the cat sat on the mat", MemoryType.EPISODIC
     )
 

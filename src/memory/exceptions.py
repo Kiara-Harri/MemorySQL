@@ -1,4 +1,4 @@
-"""Typed exceptions for MemorySQL.
+"""Typed exceptions for the memory package.
 
 A small hierarchy — every error the library raises descends from
 `MemorySQLError` so callers can catch broadly or narrowly. Matches the
@@ -11,7 +11,7 @@ from __future__ import annotations
 
 
 class MemorySQLError(Exception):
-    """Base class for every exception raised by MemorySQL."""
+    """Base class for every exception raised by this library."""
 
 
 class EmbedderError(MemorySQLError):

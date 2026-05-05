@@ -1,4 +1,4 @@
-"""Exception hierarchy for memoryauth.
+"""Exception hierarchy for the auth package.
 
 Every error raised by the public API derives from `MemoryAuthError`.
 Authentication-specific failures derive from `AuthenticationError`.
@@ -10,7 +10,7 @@ from __future__ import annotations
 
 
 class MemoryAuthError(Exception):
-    """Base exception for all memoryauth errors."""
+    """Base exception for all auth errors."""
 
 
 class AuthenticationError(MemoryAuthError):

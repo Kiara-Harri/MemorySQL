@@ -1,7 +1,7 @@
 """Flask decorator: login_required.
 
 Usage:
-    from memoryauth.extras.flask import login_required
+    from auth.integrations.flask import login_required
 
     @app.route("/protected")
     @login_required
@@ -19,11 +19,6 @@ from uuid import UUID
 if TYPE_CHECKING:
     import psycopg
 
-# Same wiring pattern as the FastAPI helper: the locked signature does not
-# carry a DB connection, so the user assigns a zero-arg factory once at app
-# startup. Flask's `request` proxy already provides the cookie without an
-# explicit ContextVar.
-
 _db_factory: Callable[[], psycopg.Connection] | None = None
 
 
@@ -34,14 +29,14 @@ def login_required(f: Callable[..., Any]) -> Callable[..., Any]:
     def wrapper(*args: Any, **kwargs: Any) -> Any:
         import flask
 
-        from memoryauth import auth, users
+        from auth import providers, users
 
         token = flask.request.cookies.get("session")
         if not token:
             flask.abort(401)
 
         try:
-            claims = auth.verify_session_token(token)
+            claims = providers.verify_session_token(token)
         except Exception:
             flask.abort(401)
 

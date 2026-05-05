@@ -12,7 +12,7 @@ from __future__ import annotations
 def test_package_imports() -> None:
     """Import the public package surface without errors.
 
-    Tests:  the `memorysql` package can be imported and exposes its
+    Tests:  the `memory` package can be imported and exposes its
             seven public symbols (`configure` + the six core operations
             + `turn`).
     Covers: the basic "module path is valid, package is wired up
@@ -24,7 +24,7 @@ def test_package_imports() -> None:
             pytest's default collection rule discovers it. `configure`
             was added to `__all__` in Phase 4 and must be asserted here.
     """
-    import memorysql
+    import memory
 
     expected = {
         "configure",
@@ -36,4 +36,4 @@ def test_package_imports() -> None:
         "end_session",
         "turn",
     }
-    assert not (expected - set(memorysql.__all__))
+    assert not (expected - set(memory.__all__))

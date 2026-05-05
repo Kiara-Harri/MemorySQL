@@ -12,7 +12,7 @@ from __future__ import annotations
 
 from uuid import UUID
 
-import memorysql
+import memory
 
 
 # ---------------------------------------------------------------------------
@@ -27,14 +27,14 @@ def unit_test_turn_enters_without_error(
 ) -> None:
     """Verify entering the turn context with valid args does not raise.
 
-    Tests: memorysql.turn in api.py
+    Tests: memory.turn in api.py
     Covers: happy path — context-manager entry succeeds for an existing
             session and configured library.
     Why:    Every turn-using flow depends on this; the smoke test must
             pass before any sub-behaviour matters.
     """
     # Arrange + Act / Assert — must not raise
-    with memorysql.turn(test_session_id, test_user_id, "hello"):
+    with memory.turn(test_session_id, test_user_id, "hello"):
         pass
 
 
@@ -45,14 +45,14 @@ def unit_test_turn_exposes_context_list(
 ) -> None:
     """Verify the yielded turn object exposes a list-typed `context` field.
 
-    Tests: memorysql.turn / _Turn in api.py
+    Tests: memory.turn / _Turn in api.py
     Covers: API surface — `t.context` is always a list (possibly empty).
     Why:    Callers iterate `for memory in t.context`; a None or scalar
             would crash that loop. An empty list is the right "no
             memories yet" sentinel.
     """
     # Arrange + Act
-    with memorysql.turn(test_session_id, test_user_id, "hello") as active_turn:
+    with memory.turn(test_session_id, test_user_id, "hello") as active_turn:
         retrieved_context = active_turn.context
 
     # Assert
@@ -67,7 +67,7 @@ def unit_test_turn_writes_user_message(
 ) -> None:
     """Verify that exiting the turn leaves a user message in the DB.
 
-    Tests: memorysql.turn in api.py
+    Tests: memory.turn in api.py
     Covers: side effect — entering the context writes the user message
             via add_message under the supplied session.
     Why:    The whole point of `turn()` is to record the conversation;
@@ -75,7 +75,7 @@ def unit_test_turn_writes_user_message(
             incomplete.
     """
     # Arrange + Act
-    with memorysql.turn(test_session_id, test_user_id, "hello"):
+    with memory.turn(test_session_id, test_user_id, "hello"):
         pass
 
     with db_connection.cursor() as cur:
@@ -100,7 +100,7 @@ def unit_test_turn_records_assistant_response(
 ) -> None:
     """Verify record_assistant_response writes an assistant message on exit.
 
-    Tests: memorysql.turn / _Turn.record_assistant_response in api.py
+    Tests: memory.turn / _Turn.record_assistant_response in api.py
     Covers: deferred-write contract — calling record_assistant_response
             inside the block produces an assistant row in the DB after
             the block exits.
@@ -110,7 +110,7 @@ def unit_test_turn_records_assistant_response(
             any SDK.
     """
     # Arrange + Act
-    with memorysql.turn(test_session_id, test_user_id, "hello") as active_turn:
+    with memory.turn(test_session_id, test_user_id, "hello") as active_turn:
         active_turn.record_assistant_response("hi back")
 
     with db_connection.cursor() as cur:
@@ -135,7 +135,7 @@ def unit_test_turn_skips_assistant_when_not_recorded(
 ) -> None:
     """Verify no assistant row is written if record_assistant_response is unused.
 
-    Tests: memorysql.turn in api.py
+    Tests: memory.turn in api.py
     Covers: conditional write — the assistant message is only persisted
             when the caller explicitly records a response. A user who
             cancels mid-turn (no LLM response) should leave only the
@@ -144,7 +144,7 @@ def unit_test_turn_skips_assistant_when_not_recorded(
             poison future retrieval and summary contexts.
     """
     # Arrange + Act
-    with memorysql.turn(test_session_id, test_user_id, "hello"):
+    with memory.turn(test_session_id, test_user_id, "hello"):
         pass
 
     with db_connection.cursor() as cur:
@@ -168,14 +168,14 @@ def unit_test_turn_full_roundtrip_writes_two_messages(
 ) -> None:
     """Verify a complete turn writes exactly one user + one assistant row.
 
-    Tests: memorysql.turn end-to-end
+    Tests: memory.turn end-to-end
     Covers: combined behaviour — enter + record_assistant_response + exit
             produces exactly 2 messages in the session.
     Why:    Catches double-write or missing-write regressions in either
             half of the context-manager flow.
     """
     # Arrange + Act
-    with memorysql.turn(test_session_id, test_user_id, "user msg") as active_turn:
+    with memory.turn(test_session_id, test_user_id, "user msg") as active_turn:
         active_turn.record_assistant_response("assistant msg")
 
     with db_connection.cursor() as cur:

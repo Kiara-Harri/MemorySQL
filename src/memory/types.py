@@ -16,9 +16,9 @@ from uuid import UUID
 class MemoryType(str, Enum):
     """The three Tulving categories plus the reserved 'other' slot.
 
-    Mirrors the SQL enum `memory_type` defined in migration 0001. The
+    Mirrors the SQL enum `memory_type` defined in the schema. The
     `'other'` value is reserved for user-defined extensions and is not
-    written by any v1 code path (see iteration log iter 2 resolution #9).
+    written by any v1 code path.
     """
 
     SEMANTIC = "semantic"
@@ -30,7 +30,7 @@ class MemoryType(str, Enum):
 class RetrievalMode(str, Enum):
     """Retrieval modes selectable on `retrieve(mode=...)`.
 
-    Maps to the three retrieval services in `memorysql.core`:
+    Maps to the three retrieval services in `memory.retrieval`:
         recency  -> RecencyRetriever
         semantic -> SemanticRetriever
         hybrid   -> HybridRetriever

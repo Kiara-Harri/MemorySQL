@@ -1,4 +1,4 @@
-"""Unit tests for `memorysql.db` — connection guards and migration idempotency.
+"""Unit tests for `memory.db` — connection guards and migration idempotency.
 
 The DSN-error tests run unconditionally (no DB needed). The migration
 test requires a live Postgres and skips when the `db_connection`
@@ -11,8 +11,8 @@ from typing import Any
 
 import pytest
 
-from memorysql.db import apply_migrations, get_connection
-from memorysql.exceptions import MemorySQLError
+from memory.db import apply_migrations, get_connection
+from memory.exceptions import MemorySQLError
 
 
 # ---------------------------------------------------------------------------

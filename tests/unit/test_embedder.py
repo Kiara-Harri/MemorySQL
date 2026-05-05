@@ -1,4 +1,4 @@
-"""Unit tests for `memorysql.embedder` — Protocol + MistralEmbedder + MockEmbedder.
+"""Unit tests for `memory.embedding` — Protocol + MistralEmbedder + MockEmbedder.
 
 No live API calls. The Mistral SDK client is constructed with a dummy
 key (the SDK does not validate the key on construction — it is only
@@ -10,8 +10,8 @@ from __future__ import annotations
 
 import pytest
 
-from memorysql.embedder import Embedder, MistralEmbedder
-from memorysql.exceptions import EmbedderError
+from memory.embedding import Embedder, MistralEmbedder
+from memory.exceptions import EmbedderError
 
 
 # ---------------------------------------------------------------------------

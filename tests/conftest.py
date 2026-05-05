@@ -69,7 +69,7 @@ def cached_embedder() -> Any:
     if not os.environ.get("Embedding_Model_API"):
         pytest.skip("Embedding_Model_API not set — embedder-backed tests skipped.")
 
-    from memorysql.embedder import MistralEmbedder
+    from memory.embedding import MistralEmbedder
 
     embedder = MistralEmbedder()
     embedder.embed = functools.lru_cache(maxsize=512)(embedder.embed)
@@ -87,7 +87,7 @@ def db_connection() -> Iterator[Any]:
     if not dsn:
         pytest.skip("MEMORYSQL_TEST_DSN not set — database tests skipped.")
 
-    from memorysql.db import apply_migrations, get_connection
+    from memory.db import apply_migrations, get_connection
 
     conn = get_connection(dsn)
     apply_migrations(conn)
@@ -118,18 +118,17 @@ def clean_db(db_connection: Any) -> Iterator[None]:
 
 @pytest.fixture()
 def configured_db(db_connection: Any, clean_db: None) -> Iterator[None]:
-    """Configure `memorysql` against the test DB with a `MockEmbedder`."""
-    import memorysql
-    from memorysql import api
+    """Configure `memory` against the test DB with a `MockEmbedder`."""
+    import memory
+    from memory import api
 
-    memorysql.configure(
+    memory.configure(
         dsn=os.environ["MEMORYSQL_TEST_DSN"],
         embedder=MockEmbedder(),
     )
     yield
     # Close the connection opened by configure() so any open transaction
     # releases its ACCESS SHARE locks before clean_db's TRUNCATE runs.
-    # psycopg rolls back open transactions on close.
     if api._conn is not None:
         api._conn.close()
     api._conn = None
@@ -147,8 +146,8 @@ def test_user_id() -> UUID:
 
 @pytest.fixture()
 def test_session_id(configured_db: None, test_user_id: UUID) -> UUID:
-    from memorysql import api
-    from memorysql.core import IngestService
+    from memory import api
+    from memory.storage import IngestService
 
     svc = IngestService(api._conn, api._embedder)
     return svc.insert_session(test_user_id)

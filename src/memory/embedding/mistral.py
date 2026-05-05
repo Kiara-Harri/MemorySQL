@@ -1,6 +1,6 @@
 """Embedder boundary — Protocol + default Mistral implementation.
 
-Per plan §4 ("Embedder is pluggable"), MemorySQL defines a structural
+Per plan §4 ("Embedder is pluggable"), this library defines a structural
 Protocol with three members:
 
     embed(text: str) -> list[float]   # produce the vector
@@ -22,7 +22,7 @@ from __future__ import annotations
 import os
 from typing import Protocol, runtime_checkable
 
-from memorysql.exceptions import EmbedderError
+from memory.exceptions import EmbedderError
 
 
 @runtime_checkable
@@ -35,8 +35,7 @@ class Embedder(Protocol):
         name         -> model identifier; stamped onto memories.embedding_model
 
     `name` lets a future re-embed migration script detect rows whose
-    stored model no longer matches the configured embedder (named as a
-    future improvement in the iteration log).
+    stored model no longer matches the configured embedder.
     """
 
     dim: int

@@ -1,4 +1,4 @@
-"""Unit tests for the `configure()` guard in `memorysql.api`.
+"""Unit tests for the `configure()` guard in `memory.api`.
 
 Every public operation must refuse to run before `configure(...)` has
 bound a connection and an embedder. These tests reset the module-level
@@ -15,9 +15,9 @@ from uuid import uuid4
 
 import pytest
 
-import memorysql
-from memorysql.exceptions import MemorySQLError
-from memorysql.types import MemoryType
+import memory
+from memory.exceptions import MemorySQLError
+from memory.types import MemoryType
 
 
 # ---------------------------------------------------------------------------
@@ -30,8 +30,8 @@ from memorysql.types import MemoryType
 
 @pytest.fixture(autouse=True)
 def reset_api_state() -> Iterator[None]:
-    """Reset memorysql.api._conn / _embedder to None for the duration of the test."""
-    import memorysql.api as api_mod
+    """Reset memory.api._conn / _embedder to None for the duration of the test."""
+    import memory.api as api_mod
 
     saved_conn = api_mod._conn
     saved_embedder = api_mod._embedder
@@ -63,7 +63,7 @@ def test_add_message_requires_configure() -> None:
             corrupt later state; failing fast is the contract.
     """
     with pytest.raises(MemorySQLError):
-        memorysql.add_message(uuid4(), "user", "hi")
+        memory.add_message(uuid4(), "user", "hi")
 
 
 def test_add_memory_requires_configure() -> None:
@@ -80,7 +80,7 @@ def test_add_memory_requires_configure() -> None:
             bug that only manifests on the first DB call.
     """
     with pytest.raises(MemorySQLError):
-        memorysql.add_memory(uuid4(), "content", MemoryType.SEMANTIC)
+        memory.add_memory(uuid4(), "content", MemoryType.SEMANTIC)
 
 
 def test_retrieve_requires_configure() -> None:
@@ -97,7 +97,7 @@ def test_retrieve_requires_configure() -> None:
             contract.
     """
     with pytest.raises(MemorySQLError):
-        memorysql.retrieve("query", uuid4())
+        memory.retrieve("query", uuid4())
 
 
 def test_touch_requires_configure() -> None:
@@ -111,7 +111,7 @@ def test_touch_requires_configure() -> None:
             same configure guard.
     """
     with pytest.raises(MemorySQLError):
-        memorysql.touch(uuid4())
+        memory.touch(uuid4())
 
 
 def test_end_session_requires_configure() -> None:
@@ -125,4 +125,4 @@ def test_end_session_requires_configure() -> None:
             same configure guard.
     """
     with pytest.raises(MemorySQLError):
-        memorysql.end_session(uuid4())
+        memory.end_session(uuid4())

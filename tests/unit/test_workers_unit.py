@@ -1,4 +1,4 @@
-"""Unit tests for the pure-Python helpers in `memorysql.workers`.
+"""Unit tests for the pure-Python helpers in `memory.workers.consolidate`.
 
 These cover the vector-maths and clustering primitives — no DB, no
 embedder, no I/O. The functions are private (leading underscore) but
@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import math
 
-from memorysql.workers import (
+from memory.workers.consolidate import (
     _average_and_normalise,
     _cluster_indices,
     _cosine_similarity,

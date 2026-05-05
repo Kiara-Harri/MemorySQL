@@ -1,14 +1,12 @@
 """Public API surface — the six operations + `turn()` context manager.
 
 Per plan §1.5 (Pattern A), every signature here takes only primitives
-(str, dict, UUID, list[float], enum) so the caller can wire MemorySQL
+(str, dict, UUID, list[float], enum) so the caller can wire this library
 around any LLM SDK without a translation layer.
 
-Phase 4 wires bodies to the core services and workers. Module-level
-state (`_conn`, `_embedder`) is set by `configure(dsn=..., embedder=...)`
+Module-level state (`_conn`, `_embedder`) is set by `configure(dsn=..., embedder=...)`
 and consumed by every operation. This is the simplest possible state
-model for a single-process library; multi-tenant deployments can move
-to a per-call connection factory in v2 without changing signatures.
+model for a single-process library.
 """
 
 from __future__ import annotations
@@ -20,15 +18,13 @@ from uuid import UUID
 
 import psycopg
 
-from memorysql.core import HybridRetriever, IngestService, SemanticRetriever
-from memorysql.db import get_connection
-from memorysql.embedder import Embedder
-from memorysql.exceptions import MemorySQLError
-from memorysql.types import Memory, MemoryType, RetrievalMode
+from memory.db import get_connection
+from memory.embedding import Embedder
+from memory.exceptions import MemorySQLError
+from memory.retrieval import HybridRetriever, SemanticRetriever
+from memory.storage import IngestService
+from memory.types import Memory, MemoryType, RetrievalMode
 
-# Default hybrid weights — exposed as `retrieve()` parameters per iter 2
-# resolution (architecture-iteration log iter 2 change #4). Recorded as
-# module constants so callers can introspect / override consistently.
 DEFAULT_SEMANTIC_WEIGHT: float = 0.7
 DEFAULT_RECENCY_WEIGHT: float = 0.3
 
@@ -44,7 +40,7 @@ _embedder: Embedder | None = None
 def _require_configured() -> tuple[psycopg.Connection, Embedder]:  # type: ignore[type-arg]
     """Return (connection, embedder) or raise if `configure()` was not called."""
     if _conn is None or _embedder is None:
-        raise MemorySQLError("Call memorysql.configure(dsn=..., embedder=...) first.")
+        raise MemorySQLError("Call memory.configure(dsn=..., embedder=...) first.")
     return _conn, _embedder
 
 
@@ -123,9 +119,7 @@ def retrieve(
 
 def consolidate(user_id: UUID) -> list[UUID]:
     """Cluster near-duplicate episodics into semantic memories; returns new ids."""
-    # Imported here (not at module level) to avoid the circular import:
-    # workers may want to call back into the public API for retrieval.
-    from memorysql import workers
+    from memory import workers
 
     return workers.consolidate(user_id)
 
@@ -165,11 +159,6 @@ def end_session(session_id: UUID) -> None:
 # ---------------------------------------------------------------------------
 # Private helpers.
 # ---------------------------------------------------------------------------
-# `RECENCY` mode on `retrieve()` queries the `memories` table directly —
-# distinct from `core.RecencyRetriever`, which serves last-N messages from
-# a session. Keeping this query here (not in core) avoids inventing a new
-# service class for a single SQL statement.
-
 
 def _retrieve_recency(
     conn: psycopg.Connection,  # type: ignore[type-arg]
@@ -222,18 +211,10 @@ def _row_to_memory(row: dict[str, Any]) -> Memory:
 # ---------------------------------------------------------------------------
 # `memory.turn(...)` context manager — convenience wrapper.
 # ---------------------------------------------------------------------------
-# Composes `retrieve` (on enter) and `add_message` (on exit). The user calls
-# their LLM SDK inside the `with` block and records the assistant response
-# via `turn.record_assistant_response(text)`. No SDK coupling.
 
 
 class _Turn:
-    """Yielded inside `with memory.turn(...) as turn:`.
-
-    Exposes `turn.context` (retrieved memories for prompt injection) and
-    `turn.record_assistant_response(text)` (writes the assistant message
-    on `__exit__`).
-    """
+    """Yielded inside `with memory.turn(...) as turn:`."""
 
     context: list[Memory]
     _pending_response: str | None

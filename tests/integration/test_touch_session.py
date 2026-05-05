@@ -12,8 +12,8 @@ from __future__ import annotations
 
 from uuid import UUID, uuid4
 
-import memorysql
-from memorysql.types import MemoryType
+import memory
+from memory.types import MemoryType
 
 
 # ---------------------------------------------------------------------------
@@ -28,7 +28,7 @@ def unit_test_touch_sets_last_accessed_at(
 ) -> None:
     """Verify touch() sets last_accessed_at from NULL to a timestamp.
 
-    Tests: memorysql.touch in api.py
+    Tests: memory.touch in api.py
     Covers: state transition — last_accessed_at moves from NULL (insert
             default) to a non-NULL timestamp after touch().
     Why:    Per iter 2, last_accessed_at IS NULL is the eviction-filter
@@ -36,10 +36,10 @@ def unit_test_touch_sets_last_accessed_at(
             touched memory still looks evictable.
     """
     # Arrange
-    memory_id = memorysql.add_memory(test_user_id, "fact", MemoryType.SEMANTIC)
+    memory_id = memory.add_memory(test_user_id, "fact", MemoryType.SEMANTIC)
 
     # Act
-    memorysql.touch(memory_id)
+    memory.touch(memory_id)
 
     with db_connection.cursor() as cur:
         cur.execute(
@@ -60,16 +60,16 @@ def unit_test_touch_increments_access_count(
 ) -> None:
     """Verify a single touch() raises access_count from 0 to 1.
 
-    Tests: memorysql.touch in api.py
+    Tests: memory.touch in api.py
     Covers: counter increment — access_count = access_count + 1.
     Why:    Future retrieval-scoring extensions may weigh access_count;
             even today, debugging benefits from a faithful usage counter.
     """
     # Arrange
-    memory_id = memorysql.add_memory(test_user_id, "fact", MemoryType.SEMANTIC)
+    memory_id = memory.add_memory(test_user_id, "fact", MemoryType.SEMANTIC)
 
     # Act
-    memorysql.touch(memory_id)
+    memory.touch(memory_id)
 
     with db_connection.cursor() as cur:
         cur.execute(
@@ -90,7 +90,7 @@ def unit_test_touch_twice_increments_to_two(
 ) -> None:
     """Verify two touch() calls leave access_count at 2.
 
-    Tests: memorysql.touch in api.py
+    Tests: memory.touch in api.py
     Covers: idempotent counter behaviour across calls — each touch is a
             fresh +1, not a "set to 1" operation.
     Why:    Catches a regression where the UPDATE sets access_count=1
@@ -98,11 +98,11 @@ def unit_test_touch_twice_increments_to_two(
             at 1 forever.
     """
     # Arrange
-    memory_id = memorysql.add_memory(test_user_id, "fact", MemoryType.SEMANTIC)
+    memory_id = memory.add_memory(test_user_id, "fact", MemoryType.SEMANTIC)
 
     # Act
-    memorysql.touch(memory_id)
-    memorysql.touch(memory_id)
+    memory.touch(memory_id)
+    memory.touch(memory_id)
 
     with db_connection.cursor() as cur:
         cur.execute(
@@ -121,7 +121,7 @@ def unit_test_touch_unknown_id_does_not_raise(
 ) -> None:
     """Verify touch() on a non-existent memory id is a no-op, not a crash.
 
-    Tests: memorysql.touch in api.py
+    Tests: memory.touch in api.py
     Covers: edge case — UPDATE WHERE id=<unknown> matches zero rows. The
             implementation does not raise on zero rows affected; that is
             the deliberate contract for this function.
@@ -133,7 +133,7 @@ def unit_test_touch_unknown_id_does_not_raise(
     unknown_id = uuid4()
 
     # Act / Assert — must not raise
-    memorysql.touch(unknown_id)
+    memory.touch(unknown_id)
 
 
 # ---------------------------------------------------------------------------
@@ -148,14 +148,14 @@ def unit_test_end_session_sets_ended_at(
 ) -> None:
     """Verify end_session() sets sessions.ended_at from NULL to a timestamp.
 
-    Tests: memorysql.end_session in api.py
+    Tests: memory.end_session in api.py
     Covers: state transition — ended_at moves from NULL to non-NULL.
     Why:    Per the schema, ended_at is the sentinel that allows
             summarise() and promote() to fire on a closed session;
             without this update, those workers would never run.
     """
     # Act
-    memorysql.end_session(test_session_id)
+    memory.end_session(test_session_id)
 
     with db_connection.cursor() as cur:
         cur.execute(
@@ -175,12 +175,12 @@ def unit_test_end_session_idempotent(
 ) -> None:
     """Verify calling end_session() twice does not raise.
 
-    Tests: memorysql.end_session in api.py
+    Tests: memory.end_session in api.py
     Covers: idempotency — UPDATE re-applied on an already-ended session.
     Why:    Closing a session is often called from a finally / context
             manager exit; double-calls happen in practice (retry loops,
             redundant cleanup). The function must tolerate that.
     """
     # Act / Assert — must not raise on either call
-    memorysql.end_session(test_session_id)
-    memorysql.end_session(test_session_id)
+    memory.end_session(test_session_id)
+    memory.end_session(test_session_id)

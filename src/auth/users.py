@@ -5,10 +5,7 @@ Three operations:
   - get_by_id                fetch a user row by primary key
   - upsert_by_external_id    insert or update users + external_identities
                              atomically; the workhorse of the OAuth callback
-  - delete                   v1.5 — cascades through every owned row
-
-Every function takes a `psycopg.Connection` so the caller controls the
-transaction boundary. Phase 4 fills the bodies.
+  - delete                   cascades through every owned row
 """
 
 from __future__ import annotations
@@ -18,8 +15,8 @@ from uuid import UUID
 
 import psycopg
 
-from memoryauth.exceptions import UserNotFoundError
-from memoryauth.types import User
+from auth.exceptions import UserNotFoundError
+from auth.types import User
 
 _USER_COLUMNS = "id, email, name, created_at, last_login_at"
 
@@ -81,7 +78,7 @@ def upsert_by_external_id(
                 (email, name),
             )
             inserted = cur.fetchone()
-            assert inserted is not None  # RETURNING id always yields one row
+            assert inserted is not None
             user_id = inserted[0]
             cur.execute(
                 "INSERT INTO external_identities (user_id, provider, external_id) "
@@ -94,13 +91,12 @@ def upsert_by_external_id(
             (user_id,),
         )
         final_row = cur.fetchone()
-        assert final_row is not None  # row was just inserted/updated above
-        # C5: construct a fresh User from the SELECT — no mutation of any prior instance.
+        assert final_row is not None
         return _row_to_user(final_row)
 
 
 def delete(user_id: UUID, conn: psycopg.Connection) -> None:
-    """Delete the user; FK CASCADE removes all owned data. v1.5."""
+    """Delete the user; FK CASCADE removes all owned data."""
     with conn.cursor() as cur:
         cur.execute("DELETE FROM users WHERE id = %s", (user_id,))
         if cur.rowcount == 0:

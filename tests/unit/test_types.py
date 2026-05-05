@@ -1,4 +1,4 @@
-"""Unit tests for `memorysql.types` — enums and frozen dataclasses.
+"""Unit tests for `memory.types` — enums and frozen dataclasses.
 
 Pure unit: no DB, no embedder, no I/O. These tests pin the public
 type contract that the rest of the library and the SQL schema both
@@ -14,7 +14,7 @@ from uuid import UUID, uuid4
 
 import pytest
 
-from memorysql.types import Memory, MemoryType, Message, RetrievalMode, Session
+from memory.types import Memory, MemoryType, Message, RetrievalMode, Session
 
 
 def test_memory_type_values_match_sql_enum() -> None:
