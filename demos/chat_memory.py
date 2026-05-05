@@ -31,6 +31,7 @@ Required env vars:
 
 from __future__ import annotations
 
+import json
 import os
 import sys
 from pathlib import Path
@@ -79,6 +80,46 @@ def _estimate_tokens(text: str) -> int:
     return max(1, len(text) // 4)
 
 
+_RECALL_TOOL = {
+    "type": "function",
+    "function": {
+        "name": "recall_memory",
+        "description": (
+            "Search the user's stored facts, past events, and learned heuristics. "
+            "Returns scored results (cosine similarity 0-1). "
+            "Quality gate: only use results above 0.7 similarity unless none exist.\n\n"
+            "CALL THIS TOOL when:\n"
+            "1. The user references prior context -- 'as I mentioned', 'remember when', "
+            "'what did I say about...', 'the one we discussed'.\n"
+            "2. The question is personal or preference-dependent.\n"
+            "3. You are about to select a tool, especially for failure-prone tasks -- "
+            "file processing (PDFs, images, audio), API calls, data extraction. "
+            "Past failures are stored as heuristics. Always check before tool selection.\n"
+            "4. You are about to make a recommendation that could be wrong without prior context.\n"
+            "5. The user corrects you or expresses frustration -- there may be procedural "
+            "memory about their preferences you missed.\n\n"
+            "DO NOT call this tool for: general knowledge questions, pure reasoning tasks, "
+            "greetings, or if you already retrieved memories this turn.\n\n"
+            "QUALITY GATE: if all results score below 0.7, treat as 'nothing relevant'."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "What to recall, in natural language"},
+                "top_k": {"type": "integer", "default": 5, "description": "Max memories to return"},
+                "memory_types": {
+                    "type": "array",
+                    "items": {"type": "string", "enum": ["semantic", "episodic"]},
+                    "default": ["semantic", "episodic"],
+                    "description": "Filter memory types. Procedural is preloaded, not searchable here."
+                }
+            },
+            "required": ["query"]
+        }
+    }
+}
+
+
 # ---------------------------------------------------------------------------
 # Setup
 # ---------------------------------------------------------------------------
@@ -110,161 +151,107 @@ def _count_memories(user_id: UUID) -> dict[str, int]:
 
 
 # ---------------------------------------------------------------------------
-# Retrieval - two separate calls, two different purposes
+# Retrieval - procedural preload only (semantic/episodic fetched on demand)
 # ---------------------------------------------------------------------------
 
-def _retrieve_context(query: str, user_id: UUID) -> list[Memory]:
-    """Semantic + procedural context - injected into system prompt every turn."""
-    return memorysql.retrieve(
-        query, user_id, mode=RetrievalMode.HYBRID, top_k=4
-    )
-
-
-def _retrieve_episodic_routing(query: str, user_id: UUID) -> list[Memory]:
-    """Episodic routing check - past tool/approach outcomes for this problem type."""
-    return memorysql.retrieve(
-        query,
-        user_id,
-        mode=RetrievalMode.SEMANTIC,
-        top_k=2,
-        memory_type=MemoryType.EPISODIC,
-    )
+def _load_procedural_context(user_id: UUID) -> list[Memory]:
+    return memorysql.retrieve("", user_id, mode=RetrievalMode.RECENCY, top_k=50, memory_type=MemoryType.PROCEDURAL)
 
 
 # ---------------------------------------------------------------------------
 # Prompt construction
 # ---------------------------------------------------------------------------
 
-def _build_system_prompt(
-    context: list[Memory],
-    episodic_routes: list[Memory],
-) -> str:
-    parts: list[str] = [
+def _build_system_prompt(procedural: list[Memory]) -> str:
+    parts = [
         "You are a knowledgeable technical assistant with persistent memory.",
         "",
         "RULES FOR USING MEMORY:",
-        "- Never bring up past sessions, past problems, or previous topics unprompted.",
-        "- If the user starts a new topic, follow their lead completely.",
+        "- Never bring up past sessions or previous topics unprompted.",
+        "- Use the recall_memory tool when you need context about this user.",
         "- Use memories silently: let them shape HOW you respond, not WHAT you talk about.",
-        "- Do not say things like 'last time' or 'previously you mentioned' unless the user asks.",
         "",
     ]
-
-    semantic = [m for m in context if m.memory_type == MemoryType.SEMANTIC]
-    procedural = [m for m in context if m.memory_type == MemoryType.PROCEDURAL]
-
-    if semantic:
-        parts.append("About this person (use to personalise, do not narrate back):")
-        for m in semantic:
-            parts.append(f"  - {m.content}")
-        parts.append("")
-
     if procedural:
-        parts.append("How they prefer to be spoken to (apply immediately, silently):")
+        parts.append("How this person prefers to be spoken to (apply immediately, silently):")
         for m in procedural:
             parts.append(f"  - {m.content}")
         parts.append("")
-
-    if episodic_routes:
-        parts.append("Past solution routing - ONLY apply if the user's current message is")
-        parts.append("clearly about this specific problem. Otherwise ignore entirely:")
-        for m in episodic_routes:
-            parts.append(f"  - {m.content}")
-        parts.append("If relevant: route to the approach that worked. Do not mention the past failure.")
-        parts.append("")
-
-    if not semantic and not procedural and not episodic_routes:
-        parts.append("No prior memories for this user yet.")
-
+    else:
+        parts.append("No procedural preferences stored yet.")
     return "\n".join(parts)
+
+
+# ---------------------------------------------------------------------------
+# Tool execution + logging
+# ---------------------------------------------------------------------------
+
+def _execute_recall(query: str, top_k: int, memory_types_strs: list[str], user_id: UUID, turn_num: int) -> str:
+    all_memories = memorysql.retrieve(query, user_id, mode=RetrievalMode.HYBRID, top_k=top_k)
+    type_map = {"semantic": MemoryType.SEMANTIC, "episodic": MemoryType.EPISODIC}
+    requested = {type_map[t] for t in memory_types_strs if t in type_map}
+    memories = [m for m in all_memories if m.memory_type in requested]
+    above = [m for m in memories if m.score is None or m.score >= 0.7]
+    _log_recall(turn_num, query, memories, above)
+    if above:
+        return "\n".join(f"[{m.memory_type.value}] {m.content}" for m in above)
+    return "No relevant memories found above threshold."
+
+
+def _log_recall(turn_num: int, query: str, all_mem: list[Memory], above: list[Memory]) -> None:
+    print(f"\n  [turn {turn_num}] recall_memory called")
+    print(f"    query: \"{query}\"")
+    if above:
+        print(f"    results: {len(above)} above threshold")
+        for i, m in enumerate(above, 1):
+            score_str = f", score={m.score:.2f}" if m.score is not None else ""
+            print(f"      {i}. \"{m.content}\" ({m.memory_type.value}{score_str})")
+        print("    decision: used in response")
+    else:
+        scores = ", ".join(f"{m.score:.2f}" for m in all_mem[:3] if m.score is not None)
+        print(f"    results: 0 above 0.7 threshold" + (f" (candidates: {scores})" if scores else ""))
+        print("    decision: ignored -- proceeded without memory")
 
 
 # ---------------------------------------------------------------------------
 # LLM calls
 # ---------------------------------------------------------------------------
 
-def _chat(client: object, messages: list[dict]) -> str:
+def _chat(client: object, conversation: list, system_prompt: str, user_id: UUID, turn_num: int) -> str:
     from mistralai.client import Mistral
     assert isinstance(client, Mistral)
-    r = client.chat.complete(model=CHAT_MODEL, messages=messages)
-    return r.choices[0].message.content.strip()
-
-
-def _extract_memories(conversation: list[dict], client: object) -> list[tuple[MemoryType, str]]:
-    """Single end-of-session LLM pass - extract and categorise what is worth keeping."""
-    from mistralai.client import Mistral
-    assert isinstance(client, Mistral)
-
-    transcript = "\n".join(
-        f"{m['role'].upper()}: {m['content']}" for m in conversation
-    )
-
-    prompt = f"""You are extracting memories about THE USER (the human) from a conversation.
-Only extract what the user explicitly stated. Never infer or assume.
-
-Return each memory on its own line in exactly this format:
-  SEMANTIC: <fact>
-  EPISODIC: <fact>
-  PROCEDURAL: <fact>
-
-TYPE RULES — apply strictly:
-
-SEMANTIC — WHO the user IS (identity facts, not preferences):
-  Write at most 1 SEMANTIC entry. Combine all identity facts into a single sentence.
-  Example: "Tom is a senior backend engineer at a payments company in London. Uses Python, Go, and Postgres."
-  Valid content: name, job title, company, city, nationality, tech stack they said they use professionally
-  Invalid: how they want the AI to write or speak — those go in PROCEDURAL, not here
-  Invalid: domain expertise inferred from topics asked about
-  Invalid: anything about what the AI said, did, or its persona/role
-  Key test: would this fact be true about the user in a face-to-face conversation with no AI? If yes -> SEMANTIC. If it's about how an AI should respond -> PROCEDURAL.
-
-EPISODIC — specific problem/outcome routing hints, only when user confirmed a result:
-  Format: "For [problem type]: [approach X] worked/failed. Prefer [Y] next time."
-  Valid: user described a problem AND confirmed an outcome (said it worked, said it failed)
-  Invalid: general advice the AI gave that the user never confirmed
-  Invalid: "user asked about X" — asking is not an outcome
-
-PROCEDURAL — HOW the user wants the AI to write/speak:
-  This is the correct type for: language variety (UK English), punctuation rules, response length, formatting, tone corrections.
-  Valid: user corrected spelling/punctuation style, requested shorter responses, specified a language variant (UK vs US English), said "use bullet points", "avoid hyphens", "be more concise"
-  Invalid: anything inferred from what the AI chose to do unprompted
-  Invalid: AI roleplay personas the AI invented
-  Rule: if the user never pushed back or requested a style change, omit PROCEDURAL entirely
-
-GLOBAL RULES:
-- Maximum 2 of each type. Omit a type completely if nothing clearly qualifies.
-- When in doubt, omit. A missing memory is better than a wrong one.
-- Never store anything that would feel intrusive in a future unrelated conversation.
-
-Conversation:
-{transcript}"""
-
-    response = _chat(client, [{"role": "user", "content": prompt}])
-
-    results: list[tuple[MemoryType, str]] = []
-    for line in response.splitlines():
-        line = line.strip()
-        for prefix, mtype in [
-            ("SEMANTIC:", MemoryType.SEMANTIC),
-            ("EPISODIC:", MemoryType.EPISODIC),
-            ("PROCEDURAL:", MemoryType.PROCEDURAL),
-        ]:
-            if line.upper().startswith(prefix):
-                content = line[len(prefix):].strip()
-                if content:
-                    results.append((mtype, content))
-                break
-
-    # Enforce single SEMANTIC: merge all fragments into one sentence.
-    # The LLM reliably splits facts across lines despite prompt instructions.
-    semantic_parts = [c for t, c in results if t == MemoryType.SEMANTIC]
-    rest = [(t, c) for t, c in results if t != MemoryType.SEMANTIC]
-    if len(semantic_parts) > 1:
-        results = [(MemoryType.SEMANTIC, " ".join(semantic_parts))] + rest
-    else:
-        results = [(MemoryType.SEMANTIC, semantic_parts[0])] + rest if semantic_parts else rest
-
-    return results
+    messages = [{"role": "system", "content": system_prompt}] + conversation
+    tool_called = False
+    while True:
+        response = client.chat.complete(
+            model=CHAT_MODEL,
+            messages=messages,
+            tools=[_RECALL_TOOL],
+            tool_choice="auto",
+        )
+        msg = response.choices[0].message
+        if not msg.tool_calls:
+            if not tool_called:
+                print(f"\n  [turn {turn_num}] no recall -- answered from general knowledge")
+            return (msg.content or "").strip()
+        tool_called = True
+        messages.append(msg)
+        for tc in msg.tool_calls:
+            if tc.function.name == "recall_memory":
+                args = json.loads(tc.function.arguments)
+                result = _execute_recall(
+                    query=args["query"],
+                    top_k=args.get("top_k", 5),
+                    memory_types_strs=args.get("memory_types", ["semantic", "episodic"]),
+                    user_id=user_id,
+                    turn_num=turn_num,
+                )
+                messages.append({
+                    "role": "tool",
+                    "tool_call_id": tc.id,
+                    "name": tc.function.name,
+                    "content": result,
+                })
 
 
 # ---------------------------------------------------------------------------
@@ -285,8 +272,15 @@ def _close_session(
     print("  End of session - extracting memories...")
     print(SEP)
 
+    from mistralai.client import Mistral
+    assert isinstance(client, Mistral)
+
     def llm(prompt: str) -> str:
-        return _chat(client, [{"role": "user", "content": prompt}])
+        r = client.chat.complete(
+            model=CHAT_MODEL,
+            messages=[{"role": "user", "content": prompt}],
+        )
+        return (r.choices[0].message.content or "").strip()
 
     memorysql.end_session(session_id)
     new_ids = workers.extract_memories(session_id, llm)
@@ -317,6 +311,9 @@ def main() -> None:
     user_id, is_new = _load_or_create_user_id()
     session_id = IngestService(_api._conn, _api._embedder).insert_session(user_id)
 
+    procedural = _load_procedural_context(user_id)
+    system_prompt = _build_system_prompt(procedural)
+
     counts = _count_memories(user_id)
     total = sum(counts.values())
 
@@ -342,6 +339,7 @@ def main() -> None:
     print()
 
     conversation: list[dict] = []
+    turn_num = 0
 
     while True:
         try:
@@ -403,52 +401,13 @@ def main() -> None:
             print()
             continue
 
-        # ------------------------------------------------------------------
-        # Step 1: retrieve semantic + procedural context (system prompt)
-        # ------------------------------------------------------------------
-        context = _retrieve_context(user_input, user_id)
-        semantic_proc = [m for m in context
-                         if m.memory_type in (MemoryType.SEMANTIC, MemoryType.PROCEDURAL)]
+        turn_num += 1
 
-        # ------------------------------------------------------------------
-        # Step 2: episodic routing check (separate call, separate purpose)
-        # ------------------------------------------------------------------
-        episodic_routes = _retrieve_episodic_routing(user_input, user_id)
-
-        # ------------------------------------------------------------------
-        # Step 3: show what memory is doing + token overhead
-        # ------------------------------------------------------------------
-        system_prompt = _build_system_prompt(context, episodic_routes)
-        memory_tokens = sum(_estimate_tokens(m.content) for m in semantic_proc + episodic_routes)
-        prompt_tokens = _estimate_tokens(system_prompt)
-
-        print()
-        if semantic_proc or episodic_routes:
-            if semantic_proc:
-                print(f"  [memory]  {len(semantic_proc)} semantic/procedural "
-                      f"(~{sum(_estimate_tokens(m.content) for m in semantic_proc)} tokens)")
-            if episodic_routes:
-                print(f"  [routing] past solution found for this problem type "
-                      f"(~{sum(_estimate_tokens(m.content) for m in episodic_routes)} tokens):")
-                for m in episodic_routes:
-                    print(f"            {m.content}")
-            print(f"  [context] system prompt: ~{prompt_tokens} tokens "
-                  f"(~{memory_tokens} from memories)")
-        else:
-            print("  [memory]  no prior memories  (~0 token overhead)")
-
-        # ------------------------------------------------------------------
-        # Step 4: call the LLM
-        # ------------------------------------------------------------------
         conversation.append({"role": "user", "content": user_input})
-        messages = [{"role": "system", "content": system_prompt}] + conversation
-
-        response = _chat(client, messages)
+        response = _chat(client, conversation, system_prompt, user_id, turn_num)
         conversation.append({"role": "assistant", "content": response})
-
         memorysql.add_message(session_id, "user", user_input)
         memorysql.add_message(session_id, "assistant", response)
-
         print(f"\nAI: {response}\n")
 
 
