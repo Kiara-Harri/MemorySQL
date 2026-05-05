@@ -526,9 +526,16 @@ def extract_memories(session_id: UUID, llm: Callable[[str], str]) -> list[UUID]:
 _CLASSIFY_PROMPT = """\
 Classify the following text into exactly one memory type.
 
-SEMANTIC   — a fact about who the user IS (name, job, location, tech stack)
-EPISODIC   — a problem/outcome pair ("X worked", "Y failed")
-PROCEDURAL — how the user wants the AI to write or respond (style, tone, language)
+SEMANTIC   — a fact about who the user IS: identity, opinions, tool preferences, tech stack.
+             Key test: would this be true about the user in a face-to-face conversation with no AI present?
+             Examples: "prefers Python over JavaScript", "works at a fintech startup", "thinks Postgres is better than MySQL", "Python is the best language"
+
+EPISODIC   — a specific problem/outcome pair: what worked or failed for a concrete task.
+             Examples: "pdfplumber failed on scanned PDFs", "FastAPI worked well for this project"
+
+PROCEDURAL — an instruction about how the AI should write or behave: style, tone, format, language variant.
+             Key test: is this telling the AI how to respond, rather than stating a fact about the user?
+             Examples: "talk like a cat", "use bullet points", "be more concise", "use UK English", "avoid hyphens"
 
 Reply with a single word: SEMANTIC, EPISODIC, or PROCEDURAL.
 
