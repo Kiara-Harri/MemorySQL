@@ -535,7 +535,7 @@ EPISODIC   — a specific problem/outcome pair: what worked or failed for a conc
 
 PROCEDURAL — an instruction about how the AI should write or behave: style, tone, format, language variant.
              Key test: is this telling the AI how to respond, rather than stating a fact about the user?
-             Examples: "I prefer when you use bullet points", "be more concise", "use UK English", "avoid hyphens", "I prefer when you skip the preamble"
+             Examples: "I prefer when you use bullet points", "I like it when you skip the preamble", "be more concise", "use UK English", "avoid hyphens"
 
 Reply with a single word: SEMANTIC, EPISODIC, or PROCEDURAL.
 
