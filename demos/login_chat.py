@@ -9,6 +9,7 @@ Flow:
 Commands:
   /memories        list all stored memories for this user
   /remember <text> store text as a SEMANTIC memory
+  /clear           delete all memories for this user
   /quit            end the session and exit
 
 Required env vars:
@@ -208,7 +209,7 @@ def _print_header(user_label: str, embedder_name: str) -> None:
     print(SEP)
     print(f"  User      : {user_label}")
     print(f"  Embedder  : {embedder_name}")
-    print(f"  Commands  : /memories  /remember <text>  /quit")
+    print(f"  Commands  : /memories  /remember <text>  /clear  /quit")
     print(SEP)
     print()
 
@@ -446,6 +447,28 @@ def main() -> None:
         if user_input.lower().startswith("/remember"):
             payload = user_input[len("/remember"):].strip()
             _remember(scoped, payload, client)
+            continue
+
+        if user_input.lower() in ("/clear", "/clear-memories"):
+            print(f"\n{SEP}")
+            try:
+                from memorysql import api as _api_ref
+                conn = _api_ref._conn
+                if conn is None:
+                    print("  Error: DB connection not initialised.")
+                else:
+                    conn.rollback()
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            "DELETE FROM memories WHERE user_id = %s", (scoped._user.id,)
+                        )
+                        deleted = cur.rowcount
+                    conn.commit()
+                    print(f"  Cleared {deleted} memories. Run /memories to confirm.")
+            except Exception as exc:
+                print(f"  Error clearing memories: {exc}")
+            print(SEP)
+            print()
             continue
 
         turn_num += 1
