@@ -257,7 +257,8 @@ def _remember(scoped: ScopedMemory, text: str, client: object) -> None:
 def _load_procedural_context(scoped: object) -> list:
     from memoryauth.memory import ScopedMemory
     assert isinstance(scoped, ScopedMemory)
-    return scoped.retrieve("", mode=RetrievalMode.RECENCY, top_k=50, memory_type=MemoryType.PROCEDURAL)
+    all_memories = scoped.retrieve("", mode=RetrievalMode.RECENCY, top_k=200)
+    return [m for m in all_memories if m.memory_type == MemoryType.PROCEDURAL]
 
 
 def _build_system_prompt(procedural: list) -> str:
