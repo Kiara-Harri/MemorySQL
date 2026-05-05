@@ -25,7 +25,7 @@ Commands:
   /quit       extract memories from this session and end
 
 Required env vars:
-  MEMORYSQL_TEST_DSN   postgresql://memorysql:memorysql@localhost:5433/memorysql
+  MEMORYSQL_TEST_DSN   postgresql://memory:memory@localhost:5433/memory
   Embedding_Model_API  your Mistral API key
 """
 
@@ -40,11 +40,11 @@ import chat_helpers
 
 chat_helpers.load_dotenv()
 
-import memorysql
-from memorysql import workers
-from memorysql.core import IngestService
-from memorysql.embedder import MistralEmbedder
-from memorysql.types import Memory, MemoryType, RetrievalMode
+import memory
+from memory import workers
+from memory.storage import IngestService
+from memory.embedding import MistralEmbedder
+from memory.types import Memory, MemoryType, RetrievalMode
 
 
 # ---------------------------------------------------------------------------
@@ -83,7 +83,7 @@ def _load_or_create_user_id() -> tuple[UUID, bool]:
 
 
 def _count_memories(user_id: UUID) -> dict[str, int]:
-    all_mems = memorysql.retrieve(
+    all_mems = memory.retrieve(
         "", user_id, mode=RetrievalMode.RECENCY, top_k=200
     )
     counts: dict[str, int] = {"semantic": 0, "episodic": 0, "procedural": 0}
@@ -97,7 +97,7 @@ def _count_memories(user_id: UUID) -> dict[str, int]:
 # ---------------------------------------------------------------------------
 
 def _load_procedural_context(user_id: UUID) -> list[Memory]:
-    return memorysql.retrieve("", user_id, mode=RetrievalMode.RECENCY, top_k=50, memory_type=MemoryType.PROCEDURAL)
+    return memory.retrieve("", user_id, mode=RetrievalMode.RECENCY, top_k=50, memory_type=MemoryType.PROCEDURAL)
 
 
 # ---------------------------------------------------------------------------
@@ -107,7 +107,7 @@ def _load_procedural_context(user_id: UUID) -> list[Memory]:
 def _chat(client: object, conversation: list, system_prompt: str, user_id: UUID, turn_num: int) -> str:
     from mistralai.client import Mistral
     assert isinstance(client, Mistral)
-    recall_fn = lambda q, k: memorysql.retrieve(q, user_id, mode=RetrievalMode.HYBRID, top_k=k)
+    recall_fn = lambda q, k: memory.retrieve(q, user_id, mode=RetrievalMode.HYBRID, top_k=k)
     messages = [{"role": "system", "content": system_prompt}] + conversation
     return chat_helpers.run_chat_turn(client, messages, recall_fn, CHAT_MODEL, turn_num)
 
@@ -123,7 +123,7 @@ def _close_session(
     client: object,
 ) -> None:
     if not conversation:
-        memorysql.end_session(session_id)
+        memory.end_session(session_id)
         return
 
     print(f"\n{SEP}")
@@ -140,7 +140,7 @@ def _close_session(
         )
         return (r.choices[0].message.content or "").strip()
 
-    memorysql.end_session(session_id)
+    memory.end_session(session_id)
     new_ids = workers.extract_memories(session_id, llm)
 
     if new_ids:
@@ -163,9 +163,9 @@ def main() -> None:
     from mistralai.client import Mistral
     client = Mistral(api_key=api_key)
 
-    memorysql.configure(dsn=dsn, embedder=MistralEmbedder(api_key=api_key))
+    memory.configure(dsn=dsn, embedder=MistralEmbedder(api_key=api_key))
 
-    from memorysql import api as _api
+    from memory import api as _api
     user_id, is_new = _load_or_create_user_id()
     session_id = IngestService(_api._conn, _api._embedder).insert_session(user_id)
 
@@ -219,7 +219,7 @@ def main() -> None:
             break
 
         if cmd == "/memories":
-            all_mems = memorysql.retrieve(
+            all_mems = memory.retrieve(
                 "", user_id, mode=RetrievalMode.RECENCY, top_k=200
             )
             print(f"\n{SEP}")
@@ -261,8 +261,8 @@ def main() -> None:
         conversation.append({"role": "user", "content": user_input})
         response = _chat(client, conversation, system_prompt, user_id, turn_num)
         conversation.append({"role": "assistant", "content": response})
-        memorysql.add_message(session_id, "user", user_input)
-        memorysql.add_message(session_id, "assistant", response)
+        memory.add_message(session_id, "user", user_input)
+        memory.add_message(session_id, "assistant", response)
         print(f"\nAI: {response}\n")
 
 

@@ -21,7 +21,7 @@ No LLM is invoked — workers.consolidate() runs purely in Python + Postgres.
 
 Required environment variables:
   MEMORYSQL_TEST_DSN   — psycopg-compatible DSN, e.g.
-                         postgresql://user:pass@localhost:5432/memorysql
+                         postgresql://user:pass@localhost:5432/memory
   Embedding_Model_API      — Mistral AI API key (used only for embeddings)
 """
 
@@ -34,7 +34,7 @@ from uuid import UUID, uuid4
 
 
 def _load_dotenv() -> None:
-    env_file = Path(__file__).parent.parent / ".env"
+    env_file = Path(__file__).parent.parent.parent / ".env"
     if not env_file.exists():
         return
     for line in env_file.read_text().splitlines():
@@ -49,11 +49,11 @@ def _load_dotenv() -> None:
 
 _load_dotenv()
 
-import memorysql
-from memorysql import workers
-from memorysql.core import IngestService
-from memorysql.embedder import MistralEmbedder
-from memorysql.types import Memory, MemoryType, RetrievalMode
+import memory
+from memory import workers
+from memory.storage import IngestService
+from memory.embedding import MistralEmbedder
+from memory.types import Memory, MemoryType, RetrievalMode
 
 
 def _require_env(name: str) -> str:
@@ -68,7 +68,7 @@ def _require_env(name: str) -> str:
 
 def _fetch_episodics(user_id: UUID) -> list[Memory]:
     """Retrieve all episodic memories for user_id ordered by creation time."""
-    return memorysql.retrieve(
+    return memory.retrieve(
         query="",
         user_id=user_id,
         mode=RetrievalMode.RECENCY,
@@ -79,7 +79,7 @@ def _fetch_episodics(user_id: UUID) -> list[Memory]:
 
 def _fetch_semantics(user_id: UUID) -> list[Memory]:
     """Retrieve all semantic memories for user_id ordered by creation time."""
-    return memorysql.retrieve(
+    return memory.retrieve(
         query="",
         user_id=user_id,
         mode=RetrievalMode.RECENCY,
@@ -119,7 +119,7 @@ def main() -> None:
     # ------------------------------------------------------------------
     print("\n=== [1] Configure MemorySQL ===")
     embedder = MistralEmbedder(api_key=mistral_key)
-    memorysql.configure(dsn=dsn, embedder=embedder)
+    memory.configure(dsn=dsn, embedder=embedder)
     print("Connected to DB and embedder ready.")
 
     # ------------------------------------------------------------------
@@ -144,7 +144,7 @@ def main() -> None:
 
     episodic_ids: list[UUID] = []
     for content in near_duplicate_episodics:
-        mid = memorysql.add_memory(user_id, content, MemoryType.EPISODIC)
+        mid = memory.add_memory(user_id, content, MemoryType.EPISODIC)
         episodic_ids.append(mid)
         print(f"  Stored: {content!r}")
 

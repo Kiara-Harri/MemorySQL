@@ -11,7 +11,7 @@ The key abstraction is RecallFn = Callable[[str, int], list[Memory]].
 Pass a lambda that wraps your retrieval:
 
     # Direct API
-    recall_fn = lambda q, k: memorysql.retrieve(q, user_id, mode=RetrievalMode.HYBRID, top_k=k)
+    recall_fn = lambda q, k: memory.retrieve(q, user_id, mode=RetrievalMode.HYBRID, top_k=k)
 
     # ScopedMemory
     recall_fn = lambda q, k: scoped.retrieve(q, mode=RetrievalMode.HYBRID, top_k=k)
@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any
 from uuid import UUID
 
-from memorysql.types import Memory, MemoryType
+from memory.types import Memory, MemoryType
 
 # Type aliases - document the callable contracts for users building integrations.
 RecallFn = Callable[[str, int], list[Memory]]   # (query, top_k) -> memories (hybrid, no procedural)
@@ -41,7 +41,7 @@ def load_dotenv(env_file: Path | None = None) -> None:
     Defaults to the .env two directories above this file (repo root).
     """
     if env_file is None:
-        env_file = Path(__file__).parent.parent / ".env"
+        env_file = Path(__file__).parent.parent.parent / ".env"
     if not env_file.exists():
         return
     for line in env_file.read_text().splitlines():
@@ -121,7 +121,7 @@ def load_procedural_context(recency_fn: RecencyFn) -> list[Memory]:
             memories in recency order across all types.  Wrap your retrieval:
 
             # Direct API
-            lambda k: memorysql.retrieve("", user_id, mode=RetrievalMode.RECENCY, top_k=k)
+            lambda k: memory.retrieve("", user_id, mode=RetrievalMode.RECENCY, top_k=k)
 
             # ScopedMemory
             lambda k: scoped.retrieve("", mode=RetrievalMode.RECENCY, top_k=k)
@@ -290,15 +290,15 @@ def run_chat_turn(
 # ---------------------------------------------------------------------------
 
 def clear_memories(user_id: UUID) -> int:
-    """Delete all memories for ``user_id`` using the configured memorysql connection.
+    """Delete all memories for ``user_id`` using the configured memory connection.
 
     Returns the number of rows deleted.
-    Raises ``RuntimeError`` if memorysql has not been configured yet.
+    Raises ``RuntimeError`` if memory has not been configured yet.
     """
-    from memorysql import api as _api
+    from memory import api as _api
     conn = _api._conn
     if conn is None:
-        raise RuntimeError("Call memorysql.configure() before clear_memories().")
+        raise RuntimeError("Call memory.configure() before clear_memories().")
     conn.rollback()
     with conn.cursor() as cur:
         cur.execute("DELETE FROM memories WHERE user_id = %s", (user_id,))

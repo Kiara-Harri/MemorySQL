@@ -35,11 +35,11 @@ warnings.filterwarnings("ignore", message=".*HMAC key.*")
 
 # ---------------------------------------------------------------------------
 # Step 0 — load .env, ensure SESSION_SECRET is set BEFORE importing
-# memoryauth.auth (which reads it at import time into a module global).
+# auth.auth (which reads it at import time into a module global).
 # ---------------------------------------------------------------------------
 
 def _load_dotenv() -> None:
-    env_file = Path(__file__).parent.parent / ".env"
+    env_file = Path(__file__).parent.parent.parent / ".env"
     if not env_file.exists():
         return
     for line in env_file.read_text().splitlines():
@@ -70,13 +70,13 @@ SESSION_SECRET = os.environ["SESSION_SECRET"]
 import jwt
 import psycopg
 
-import memorysql
-from memorysql import api as memorysql_api
-from memorysql.db import apply_migrations
-from memorysql.types import MemoryType, RetrievalMode
-from memoryauth import auth, users
-from memoryauth.exceptions import InvalidTokenError, MemoryAuthError
-from memoryauth.memory import ScopedMemory
+import memory
+from memory import api as memory_api
+from memory.db import apply_migrations
+from memory.types import MemoryType, RetrievalMode
+from auth import providers as auth_providers, users
+from auth.exceptions import InvalidTokenError, MemoryAuthError
+from auth.memory import ScopedMemory
 
 
 # ---------------------------------------------------------------------------
@@ -179,7 +179,7 @@ def act_one_alice(conn: psycopg.Connection):
     )
     conn.commit()
 
-    alice_token = auth.create_session_token(alice.id)
+    alice_token = auth_providers.create_session_token(alice.id)
 
     scoped = ScopedMemory(alice)
     scoped.add_memory("I prefer Python", MemoryType.SEMANTIC)
@@ -209,7 +209,7 @@ def act_two_bob(conn: psycopg.Connection):
     )
     conn.commit()
 
-    bob_token = auth.create_session_token(bob.id)
+    bob_token = auth_providers.create_session_token(bob.id)
 
     scoped = ScopedMemory(bob)
     bob_first_id = scoped.add_memory("I prefer Rust", MemoryType.SEMANTIC)
@@ -262,7 +262,7 @@ def act_four_attacks(conn: psycopg.Connection, alice, bob, alice_token, bob_firs
     tampered_token = jwt.encode(unsafe_payload, "wrong-secret", algorithm="HS256")
 
     try:
-        auth.verify_session_token(tampered_token)
+        auth_providers.verify_session_token(tampered_token)
         attack_one_result = "NOT REJECTED (this is a bug)"
     except InvalidTokenError:
         attack_one_result = "REJECTED (InvalidTokenError)"
@@ -322,8 +322,8 @@ def main() -> None:
     if _secret_was_unset:
         print(f"  warning: SESSION_SECRET not set, using {DEMO_SECRET_FALLBACK!r}")
 
-    memorysql.configure(dsn=dsn, embedder=MockEmbedder())
-    conn, _ = memorysql_api._require_configured()
+    memory.configure(dsn=dsn, embedder=MockEmbedder())
+    conn, _ = memory_api._require_configured()
     _prepare_database(conn)
 
     _cleanup(conn)
@@ -335,10 +335,10 @@ def main() -> None:
         act_four_attacks(conn, alice, bob, alice_token, bob_first_id)
     finally:
         _cleanup(conn)
-        if memorysql_api._conn is not None:
-            memorysql_api._conn.close()
-        memorysql_api._conn = None
-        memorysql_api._embedder = None
+        if memory_api._conn is not None:
+            memory_api._conn.close()
+        memory_api._conn = None
+        memory_api._embedder = None
 
     print(f"\n{SEP}")
     print("  All four acts complete. Isolation holds.")

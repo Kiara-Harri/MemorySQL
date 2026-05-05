@@ -32,14 +32,15 @@ import chat_helpers
 
 chat_helpers.load_dotenv()
 
-import memorysql
-from memorysql import api as memorysql_api
-from memorysql.core import IngestService
-from memorysql.db import get_connection
-from memorysql.types import MemoryType, RetrievalMode
+import memory
+from memory import api as memory_api
+from memory.storage import IngestService
+from memory.db import get_connection
+from memory.types import MemoryType, RetrievalMode
 
-from memoryauth import auth
-from memoryauth.memory import ScopedMemory
+from auth import providers as auth_providers
+from auth.providers import github as _github_provider
+from auth.memory import ScopedMemory
 
 
 SEP = "-" * 60
@@ -82,22 +83,22 @@ def _require_env(name: str, fallback: str | None = None) -> str:
 def _build_embedder() -> object:
     api_key = os.environ.get("Embedding_Model_API")
     if api_key:
-        from memorysql.embedder import MistralEmbedder
+        from memory.embedding import MistralEmbedder
         return MistralEmbedder(api_key=api_key)
     return _MockEmbedder()
 
 
 def _refresh_auth_module_config() -> None:
-    auth.GITHUB_CLIENT_ID = os.environ.get("GITHUB_CLIENT_ID", "")
-    auth.GITHUB_CLIENT_SECRET = os.environ.get("GITHUB_CLIENT_SECRET", "")
-    auth.GITHUB_CALLBACK_URL = os.environ.get("GITHUB_CALLBACK_URL", "")
-    auth.SESSION_SECRET = os.environ.get("SESSION_SECRET") or None
+    _github_provider.GITHUB_CLIENT_ID = os.environ.get("GITHUB_CLIENT_ID", "")
+    _github_provider.GITHUB_CLIENT_SECRET = os.environ.get("GITHUB_CLIENT_SECRET", "")
+    _github_provider.GITHUB_CALLBACK_URL = os.environ.get("GITHUB_CALLBACK_URL", "")
+    _github_provider.SESSION_SECRET = os.environ.get("SESSION_SECRET") or None
 
 
 def _run_oauth_flow() -> tuple[str, str, str]:
     captured: dict[str, str] = {}
     state = secrets.token_urlsafe(32)
-    login_url = auth.create_login_url(state)
+    login_url = auth_providers.create_login_url(state)
 
     callback_url = os.environ.get("GITHUB_CALLBACK_URL", "")
     parsed = urlparse(callback_url)
@@ -181,7 +182,7 @@ def _remember(scoped: ScopedMemory, text: str, client: object) -> None:
     if not text:
         print("  Usage: /remember <text>")
     else:
-        from memorysql import workers
+        from memory import workers
 
         def llm(prompt: str) -> str:
             r = client.chat.complete(  # type: ignore[union-attr]
@@ -231,7 +232,7 @@ def main() -> None:
     _refresh_auth_module_config()
 
     embedder = _build_embedder()
-    memorysql.configure(dsn=dsn, embedder=embedder)
+    memory.configure(dsn=dsn, embedder=embedder)
 
     auth_conn = get_connection(dsn)
     auth_conn.autocommit = True
@@ -239,7 +240,7 @@ def main() -> None:
     code, returned_state, expected_state = _run_oauth_flow()
 
     try:
-        user = auth.handle_callback(
+        user = auth_providers.handle_callback(
             code=code,
             state=returned_state,
             expected_state=expected_state,
@@ -256,7 +257,7 @@ def main() -> None:
     client = Mistral(api_key=mistral_key)
 
     scoped = ScopedMemory(user)
-    session_id = IngestService(memorysql_api._conn, memorysql_api._embedder).insert_session(user.id)
+    session_id = IngestService(memory_api._conn, memory_api._embedder).insert_session(user.id)
 
     recency_fn = lambda k: scoped.retrieve("", mode=RetrievalMode.RECENCY, top_k=k)
     procedural = chat_helpers.load_procedural_context(recency_fn)
@@ -289,7 +290,7 @@ def main() -> None:
                 return r.choices[0].message.content
 
             scoped.end_session(session_id)
-            from memorysql import workers
+            from memory import workers
             new_ids = workers.extract_memories(session_id, llm)
             if new_ids:
                 print(f"  {len(new_ids)} new memories stored.")

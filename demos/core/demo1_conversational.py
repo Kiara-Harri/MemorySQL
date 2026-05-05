@@ -16,7 +16,7 @@ for embeddings.
 
 Required environment variables:
   MEMORYSQL_TEST_DSN   — psycopg-compatible DSN, e.g.
-                         postgresql://user:pass@localhost:5432/memorysql
+                         postgresql://user:pass@localhost:5432/memory
   Embedding_Model_API      — Mistral AI API key (used only for embeddings)
 """
 
@@ -29,7 +29,7 @@ from uuid import UUID, uuid4
 
 
 def _load_dotenv() -> None:
-    env_file = Path(__file__).parent.parent / ".env"
+    env_file = Path(__file__).parent.parent.parent / ".env"
     if not env_file.exists():
         return
     for line in env_file.read_text().splitlines():
@@ -44,10 +44,10 @@ def _load_dotenv() -> None:
 
 _load_dotenv()
 
-import memorysql
-from memorysql.core import IngestService
-from memorysql.embedder import MistralEmbedder
-from memorysql.types import Memory, MemoryType, RetrievalMode
+import memory
+from memory.storage import IngestService
+from memory.embedding import MistralEmbedder
+from memory.types import Memory, MemoryType, RetrievalMode
 
 
 def _require_env(name: str) -> str:
@@ -75,14 +75,14 @@ def main() -> None:
     # ------------------------------------------------------------------
     print("\n=== [1] Configure MemorySQL ===")
     embedder = MistralEmbedder(api_key=mistral_key)
-    memorysql.configure(dsn=dsn, embedder=embedder)
+    memory.configure(dsn=dsn, embedder=embedder)
     print("Connected to DB and embedder ready.")
 
     # ------------------------------------------------------------------
     # 2. Create a user and a session
     # ------------------------------------------------------------------
     print("\n=== [2] Create user and session ===")
-    from memorysql import api
+    from memory import api
 
     user_id: UUID = uuid4()
     print(f"User ID: {user_id}")
@@ -112,7 +112,7 @@ def main() -> None:
 
     memory_ids: list[UUID] = []
     for content, mtype in memories_to_add:
-        mid = memorysql.add_memory(user_id, content, mtype)
+        mid = memory.add_memory(user_id, content, mtype)
         memory_ids.append(mid)
         print(f"  Stored [{mtype.value}]: {content[:60]}...")
 
@@ -150,8 +150,8 @@ def main() -> None:
     ]
 
     for user_msg, assistant_msg in turns:
-        memorysql.add_message(session_id, "user", user_msg)
-        memorysql.add_message(session_id, "assistant", assistant_msg)
+        memory.add_message(session_id, "user", user_msg)
+        memory.add_message(session_id, "assistant", assistant_msg)
         print(f"  user     : {user_msg[:70]}...")
         print(f"  assistant: {assistant_msg[:70]}...\n")
 
@@ -162,7 +162,7 @@ def main() -> None:
     query = "What do I know about Priya's programming background and conference history?"
     print(f"  Query: {query!r}\n")
 
-    results: list[Memory] = memorysql.retrieve(
+    results: list[Memory] = memory.retrieve(
         query,
         user_id,
         mode=RetrievalMode.HYBRID,
@@ -179,7 +179,7 @@ def main() -> None:
     print("\n=== [6] Touch the top-ranked memory ===")
     if results:
         top_memory = results[0]
-        memorysql.touch(top_memory.id)
+        memory.touch(top_memory.id)
         print(f"  Touched memory ID: {top_memory.id}")
         print(f"  Content was: {top_memory.content!r}")
         print("  (access_count incremented and last_accessed_at refreshed in DB)")
@@ -190,7 +190,7 @@ def main() -> None:
     # 7. End the session
     # ------------------------------------------------------------------
     print("\n=== [7] End session ===")
-    memorysql.end_session(session_id)
+    memory.end_session(session_id)
     print(f"  Session {session_id} ended (ended_at stamped in DB).")
 
     print("\n=== Demo complete ===\n")
