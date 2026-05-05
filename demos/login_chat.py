@@ -20,33 +20,17 @@ Required env vars:
 
 from __future__ import annotations
 
-import json
 import os
 import secrets
 import sys
 import threading
 import webbrowser
 from http.server import BaseHTTPRequestHandler, HTTPServer
-from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import chat_helpers
 
-def _load_dotenv() -> None:
-    env_file = Path(__file__).parent.parent / ".env"
-    if not env_file.exists():
-        return
-    for line in env_file.read_text().splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or "=" not in line:
-            continue
-        key, _, value = line.partition("=")
-        key = key.strip()
-        value = value.strip().strip('"').strip("'")
-        if key and key not in os.environ:
-            os.environ[key] = value
-
-
-_load_dotenv()
+chat_helpers.load_dotenv()
 
 import memorysql
 from memorysql import api as memorysql_api
@@ -63,46 +47,6 @@ TYPE_LABELS = {
     MemoryType.SEMANTIC:   "SEMANTIC  ",
     MemoryType.EPISODIC:   "EPISODIC  ",
     MemoryType.PROCEDURAL: "PROCEDURAL",
-}
-
-
-_RECALL_TOOL = {
-    "type": "function",
-    "function": {
-        "name": "recall_memory",
-        "description": (
-            "Search the user's stored facts, past events, and learned heuristics. "
-            "Returns scored results (cosine similarity 0-1). "
-            "Quality gate: only use results above 0.7 similarity unless none exist.\n\n"
-            "CALL THIS TOOL when:\n"
-            "1. The user references prior context -- 'as I mentioned', 'remember when', "
-            "'what did I say about...', 'the one we discussed'.\n"
-            "2. The question is personal or preference-dependent.\n"
-            "3. You are about to select a tool, especially for failure-prone tasks -- "
-            "file processing (PDFs, images, audio), API calls, data extraction. "
-            "Past failures are stored as heuristics. Always check before tool selection.\n"
-            "4. You are about to make a recommendation that could be wrong without prior context.\n"
-            "5. The user corrects you or expresses frustration -- there may be procedural "
-            "memory about their preferences you missed.\n\n"
-            "DO NOT call this tool for: general knowledge questions, pure reasoning tasks, "
-            "greetings, or if you already retrieved memories this turn.\n\n"
-            "QUALITY GATE: if all results score below 0.7, treat as 'nothing relevant'."
-        ),
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "query": {"type": "string", "description": "What to recall, in natural language"},
-                "top_k": {"type": "integer", "default": 5, "description": "Max memories to return"},
-                "memory_types": {
-                    "type": "array",
-                    "items": {"type": "string", "enum": ["semantic", "episodic"]},
-                    "default": ["semantic", "episodic"],
-                    "description": "Filter memory types. Procedural is preloaded, not searchable here."
-                }
-            },
-            "required": ["query"]
-        }
-    }
 }
 
 
@@ -255,65 +199,8 @@ def _remember(scoped: ScopedMemory, text: str, client: object) -> None:
     print()
 
 
-def _load_procedural_context(scoped: object) -> list:
-    from memoryauth.memory import ScopedMemory
-    assert isinstance(scoped, ScopedMemory)
-    all_memories = scoped.retrieve("", mode=RetrievalMode.RECENCY, top_k=200)
-    return [m for m in all_memories if m.memory_type == MemoryType.PROCEDURAL]
-
-
-def _build_system_prompt(procedural: list) -> str:
-    parts = [
-        "You are a helpful assistant with a persistent memory layer.",
-        "",
-        "RULES FOR USING MEMORY:",
-        "- Never bring up past sessions or previous topics unprompted.",
-        "- Use the recall_memory tool when you need context about this user.",
-        "- Use memories silently: let them shape HOW you respond, not WHAT you talk about.",
-        "",
-    ]
-    if procedural:
-        parts.append("How this person prefers to be spoken to (apply immediately, silently):")
-        for m in procedural:
-            parts.append(f"  - {m.content}")
-        parts.append("")
-    else:
-        parts.append("No procedural preferences stored yet.")
-    return "\n".join(parts)
-
-
-def _log_recall(turn_num: int, query: str, all_mem: list, above: list) -> None:
-    print(f"\n  [turn {turn_num}] recall_memory called")
-    print(f"    query: \"{query}\"")
-    if above:
-        print(f"    results: {len(above)} above threshold")
-        for i, m in enumerate(above, 1):
-            score_str = f", score={m.score:.2f}" if m.score is not None else ""
-            print(f"      {i}. \"{m.content}\" ({m.memory_type.value}{score_str})")
-        print("    decision: used in response")
-    else:
-        scores = ", ".join(f"{m.score:.2f}" for m in all_mem[:3] if m.score is not None)
-        print(f"    results: 0 above 0.7 threshold" + (f" (candidates: {scores})" if scores else ""))
-        print("    decision: ignored -- proceeded without memory")
-
-
-def _execute_recall(query: str, top_k: int, memory_types_strs: list, scoped: object, turn_num: int) -> str:
-    from memoryauth.memory import ScopedMemory
-    from memorysql.types import MemoryType, RetrievalMode
-    assert isinstance(scoped, ScopedMemory)
-    all_memories = scoped.retrieve(query, mode=RetrievalMode.HYBRID, top_k=top_k)
-    type_map = {"semantic": MemoryType.SEMANTIC, "episodic": MemoryType.EPISODIC}
-    requested = {type_map[t] for t in memory_types_strs if t in type_map}
-    memories = [m for m in all_memories if m.memory_type in requested]
-    above = [m for m in memories if m.score is None or m.score >= 0.7]
-    _log_recall(turn_num, query, memories, above)
-    if above:
-        return "\n".join(f"[{m.memory_type.value}] {m.content}" for m in above)
-    return "No relevant memories found above threshold."
-
-
 def _chat(
-    scoped: object,
+    scoped: ScopedMemory,
     session_id: object,
     user_input: str,
     history: list,
@@ -323,43 +210,14 @@ def _chat(
 ) -> str:
     from mistralai.client import Mistral
     assert isinstance(client, Mistral)
+    recall_fn = lambda q, k: scoped.retrieve(q, mode=RetrievalMode.HYBRID, top_k=k)
     messages = [{"role": "system", "content": system_prompt}] + history + [{"role": "user", "content": user_input}]
-    tool_called = False
-    while True:
-        response = client.chat.complete(
-            model="mistral-small-latest",
-            messages=messages,
-            tools=[_RECALL_TOOL],
-            tool_choice="auto",
-        )
-        msg = response.choices[0].message
-        if not msg.tool_calls:
-            if not tool_called:
-                print(f"\n  [turn {turn_num}] no recall -- answered from general knowledge")
-            reply = (msg.content or "").strip()
-            history.append({"role": "user", "content": user_input})
-            history.append({"role": "assistant", "content": reply})
-            scoped.add_message(session_id, "user", user_input)
-            scoped.add_message(session_id, "assistant", reply)
-            return reply
-        tool_called = True
-        messages.append(msg)
-        for tc in msg.tool_calls:
-            if tc.function.name == "recall_memory":
-                args = json.loads(tc.function.arguments)
-                result = _execute_recall(
-                    query=args["query"],
-                    top_k=args.get("top_k", 5),
-                    memory_types_strs=args.get("memory_types", ["semantic", "episodic"]),
-                    scoped=scoped,
-                    turn_num=turn_num,
-                )
-                messages.append({
-                    "role": "tool",
-                    "tool_call_id": tc.id,
-                    "name": tc.function.name,
-                    "content": result,
-                })
+    reply = chat_helpers.run_chat_turn(client, messages, recall_fn, "mistral-small-latest", turn_num)
+    history.append({"role": "user", "content": user_input})
+    history.append({"role": "assistant", "content": reply})
+    scoped.add_message(session_id, "user", user_input)
+    scoped.add_message(session_id, "assistant", reply)
+    return reply
 
 
 def main() -> None:
@@ -400,8 +258,9 @@ def main() -> None:
     scoped = ScopedMemory(user)
     session_id = IngestService(memorysql_api._conn, memorysql_api._embedder).insert_session(user.id)
 
-    procedural = _load_procedural_context(scoped)
-    system_prompt = _build_system_prompt(procedural)
+    recency_fn = lambda k: scoped.retrieve("", mode=RetrievalMode.RECENCY, top_k=k)
+    procedural = chat_helpers.load_procedural_context(recency_fn)
+    system_prompt = chat_helpers.build_system_prompt(procedural)
     turn_num = 0
 
     _print_header(user_label, embedder.name)
@@ -452,19 +311,8 @@ def main() -> None:
         if user_input.lower() in ("/clear", "/clear-memories"):
             print(f"\n{SEP}")
             try:
-                from memorysql import api as _api_ref
-                conn = _api_ref._conn
-                if conn is None:
-                    print("  Error: DB connection not initialised.")
-                else:
-                    conn.rollback()
-                    with conn.cursor() as cur:
-                        cur.execute(
-                            "DELETE FROM memories WHERE user_id = %s", (scoped._user.id,)
-                        )
-                        deleted = cur.rowcount
-                    conn.commit()
-                    print(f"  Cleared {deleted} memories. Run /memories to confirm.")
+                deleted = chat_helpers.clear_memories(scoped._user.id)
+                print(f"  Cleared {deleted} memories. Run /memories to confirm.")
             except Exception as exc:
                 print(f"  Error clearing memories: {exc}")
             print(SEP)
