@@ -105,7 +105,8 @@ def clean_db(db_connection: Any) -> Iterator[None]:
     yield
     with db_connection.cursor() as cur:
         cur.execute(
-            "TRUNCATE TABLE deleted_memories, memories, messages, sessions RESTART IDENTITY CASCADE"
+            "TRUNCATE TABLE deleted_memories, memories, messages, sessions, "
+            "external_identities, users RESTART IDENTITY CASCADE"
         )
     db_connection.commit()
 
@@ -126,6 +127,16 @@ def configured_db(db_connection: Any, clean_db: None) -> Iterator[None]:
         dsn=os.environ["MEMORYSQL_TEST_DSN"],
         embedder=MockEmbedder(),
     )
+
+    # Seed the test user so the FK constraints introduced by 0002_auth.sql
+    # (sessions.user_id, memories.user_id -> users.id) are satisfied.
+    with db_connection.cursor() as cur:
+        cur.execute(
+            "INSERT INTO users (id) VALUES (%s) ON CONFLICT (id) DO NOTHING",
+            (_TEST_USER_ID,),
+        )
+    db_connection.commit()
+
     yield
     # Close the connection opened by configure() so any open transaction
     # releases its ACCESS SHARE locks before clean_db's TRUNCATE runs.
@@ -139,9 +150,12 @@ def configured_db(db_connection: Any, clean_db: None) -> Iterator[None]:
 # Test identity fixtures — stable user UUID and a freshly-created session.
 # ---------------------------------------------------------------------------
 
+_TEST_USER_ID = UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+
+
 @pytest.fixture()
 def test_user_id() -> UUID:
-    return UUID("aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa")
+    return _TEST_USER_ID
 
 
 @pytest.fixture()
