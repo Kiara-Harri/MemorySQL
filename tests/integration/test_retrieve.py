@@ -331,8 +331,8 @@ def unit_test_every_item_is_memory_instance(
 
     # Assert
     assert len(results) == 3
-    for memory in results:
-        assert isinstance(memory, Memory)
+    for item in results:
+        assert isinstance(item, Memory)
 
 
 def unit_test_memory_type_is_enum(
