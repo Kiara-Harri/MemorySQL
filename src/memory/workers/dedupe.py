@@ -27,13 +27,17 @@ def dedupe_check(content: str, user_id: UUID) -> bool:
     try:
         with conn.cursor() as cur:
             cur.execute(
-                "SELECT 1 FROM memories "
-                "WHERE user_id = %s AND (embedding <=> %s::vector) < %s "
+                "SELECT (embedding <=> %s::vector) AS distance "
+                "FROM memories "
+                "WHERE user_id = %s "
+                "ORDER BY embedding <=> %s::vector "
                 "LIMIT 1",
-                (user_id, query_vector, _DEDUPE_DISTANCE_THRESHOLD),
+                (query_vector, user_id, query_vector),
             )
-            hit = cur.fetchone()
+            row = cur.fetchone()
     except psycopg.Error as exc:
         raise MemorySQLError(f"dedupe_check failed: {exc}") from exc
 
-    return hit is not None
+    if row is None:
+        return False
+    return row[0] < _DEDUPE_DISTANCE_THRESHOLD
