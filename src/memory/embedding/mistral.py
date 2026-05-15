@@ -66,7 +66,7 @@ class MistralEmbedder:
                 "Embedding_Model_API environment variable to be set."
             )
 
-        from mistralai.client import Mistral
+        from mistralai import Mistral
 
         self._client = Mistral(api_key=api_key)
 
