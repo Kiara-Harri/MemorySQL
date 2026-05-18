@@ -67,7 +67,7 @@ erDiagram
 
 ### Notes on the diagram
 
-- Mermaid does not natively support the `vector(1024)` type or `UUID[]` arrays in `erDiagram` syntax — those columns are rendered as `VECTOR_1024` and `UUID_ARRAY` for diagram readability. The actual SQL types used in the Phase 2 migration are `vector(1024)` and `UUID[]`. This is a notational compromise, not a schema deviation.
+- Mermaid does not natively support the `vector(1024)` type or `UUID[]` arrays in `erDiagram` syntax — those columns are rendered as `VECTOR_1024` and `UUID_ARRAY` for diagram readability. The actual SQL types used in the Phase 2 migration are `vector(1024)` and `UUID[]`.
 - `memory_type_enum` is a Postgres enum: `CREATE TYPE memory_type_enum AS ENUM ('semantic', 'episodic', 'procedural', 'other');`. The `'other'` value is **reserved for user-defined extensions** — it lets users tag a memory outside the three Tulving types without a schema migration. **Not used by any v1 code path** (no demo, no test, no internal write picks `'other'`); it exists purely as a forward-compatibility escape hatch.
 - The self-FK `consolidated_into_id -> memories.id` is `ON DELETE SET NULL` (if a parent is evicted, children become independent rows again rather than dangling). Documented as a deliberate choice in the iteration log.
 - `consolidated_from_ids UUID[]` is **not** a normalised foreign-key relationship (Postgres array of UUIDs has no per-element FK constraint). This is a deliberate denormalisation for read performance — fetching a consolidated memory's sources is a single row read instead of a join. The Phase 2.5 reviewer will scrutinise this; the rationale is recorded here so the rebuttal is ready.

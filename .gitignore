@@ -8,6 +8,11 @@
 docs/agent-memory-postgres-plan.md
 
 # -----------------------------------------------------------------------------
+# Agent shutdown reflections — local working artefacts, not source
+# -----------------------------------------------------------------------------
+docs/*Agent-*.md
+
+# -----------------------------------------------------------------------------
 # Claude Code — local settings and project instructions (personal workflow)
 # -----------------------------------------------------------------------------
 .claude/settings.local.json

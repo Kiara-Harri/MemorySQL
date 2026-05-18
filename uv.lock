@@ -393,18 +393,18 @@ mistral = [
 
 [package.metadata]
 requires-dist = [
-    { name = "fastapi", marker = "extra == 'auth-fastapi'", specifier = ">=0.104" },
-    { name = "flask", marker = "extra == 'auth-flask'", specifier = ">=3.0" },
-    { name = "httpx", specifier = ">=0.27" },
-    { name = "mistralai", marker = "extra == 'dev'", specifier = ">=1.0" },
-    { name = "mistralai", marker = "extra == 'mistral'", specifier = ">=1.0" },
-    { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.10" },
-    { name = "pgvector", specifier = ">=0.3" },
-    { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
-    { name = "pyjwt", specifier = ">=2.8" },
-    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0" },
-    { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.23" },
-    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6" },
+    { name = "fastapi", marker = "extra == 'auth-fastapi'", specifier = ">=0.104,<1.0" },
+    { name = "flask", marker = "extra == 'auth-flask'", specifier = ">=3.0,<4.0" },
+    { name = "httpx", specifier = ">=0.27,<1.0" },
+    { name = "mistralai", marker = "extra == 'dev'", specifier = ">=1.0,<3.0" },
+    { name = "mistralai", marker = "extra == 'mistral'", specifier = ">=1.0,<3.0" },
+    { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.10,<2.0" },
+    { name = "pgvector", specifier = ">=0.3,<1.0" },
+    { name = "psycopg", extras = ["binary"], specifier = ">=3.2,<4.0" },
+    { name = "pyjwt", specifier = ">=2.8,<3.0" },
+    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8.0,<11.0" },
+    { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.23,<2.0" },
+    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.6,<1.0" },
 ]
 provides-extras = ["mistral", "auth-fastapi", "auth-flask", "dev"]
 
