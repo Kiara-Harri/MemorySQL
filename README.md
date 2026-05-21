@@ -1,14 +1,25 @@
 # MemorySQL
 
-> A Postgres-based memory layer for AI agents. Point it at a Postgres and an embedding API, call two functions, and your agent remembers.
+> A Postgres-based long-term memory layer for AI agents. Your agent saves what it learns and recalls the relevant pieces by meaning, not just the last few messages.
 
 ## What it is
 
-MemorySQL is a small library that turns Postgres (with the [pgvector](https://github.com/pgvector/pgvector) extension) into the long-term memory layer for an AI agent. It is designed to work out of the box: install it, give it a Postgres connection and a LLM API key, and the six public operations (`add_message`, `add_memory`, `retrieve`, `consolidate`, `touch`, `end_session`) are immediately useful from your agent loop. You should be able to go from install to a remembering agent in a few minutes, with no architectural decisions to make first.
+MemorySQL is a small library that turns Postgres (with the [pgvector](https://github.com/pgvector/pgvector) extension) into a long-term memory store for an AI agent. It is not there to keep a chat transcript. Its job is to let your agent save what it learns (facts, events, how-to steps), then later get back the pieces that are relevant to what's happening *now*, ranked by meaning rather than by how recent they are.
+
+There are two tiers. **Messages and sessions** hold the raw turns of the current conversation (short-term). **Memories** are the long-term store: each one is embedded as a vector, found again by similarity, merged when it duplicates something already saved, and aged out once it stops being used. Recall by meaning, plus that merging and ageing, is what makes this a memory layer and not a `messages` table you read back in time order.
+
+The six public operations cover the whole loop:
+
+- **`add_memory`**: save a long-term fact / event / procedure (embedded as it goes in)
+- **`retrieve`**: get the most relevant memories for a query, by vector similarity
+- **`consolidate`**: merge duplicate or related memories into one
+- **`touch`**: mark a memory as used, which feeds ageing and eviction
+- **`add_message`**: add a turn to the short-term conversation buffer
+- **`end_session`**: close a conversation thread
 
 It is **not** an LLM SDK wrapper, not a replacement for a dedicated vector database, and not a hosted service. It is a library you run against your own Postgres.
 
-For most users, plug-and-play is all you need: install it, point it at a Postgres, and it works. Every layer is customisable if your use case demands it: swap the embedder, tune the retrieval weights, adjust consolidation policies. But none of that is required upfront. Customisation is available when you need it, but not a requirement.
+For most users, plug-and-play is all you need: install it, point it at a Postgres, and it works. Every layer is customisable if your use case demands it. You can swap the embedder, tune the retrieval weights, or adjust the consolidation policy, but none of it is required upfront.
 
 ## Install / quickstart
 
@@ -33,7 +44,7 @@ pip install -e .
 psql "$MEMORYSQL_TEST_DSN" -f schema/0001_initial.sql
 ```
 
-**Verify it works — run the smallest demo:**
+**Verify it works, run the smallest demo:**
 
 ```bash
 python demos/core/demo1_conversational.py
@@ -54,14 +65,14 @@ memory.configure(
     embedder=MistralEmbedder(api_key="your-mistral-key"),
 )
 
-# Before your LLM call — fetch relevant context:
+# Before your LLM call, fetch relevant context:
 memories = memory.retrieve(user_message, user_id, top_k=5)
 context = "\n".join(m.content for m in memories)
 
-# Your LLM call (any SDK — OpenAI, Anthropic, Mistral, ...):
+# Your LLM call (any SDK: OpenAI, Anthropic, Mistral, ...):
 reply = your_llm_call(user_message, system_context=context)
 
-# After the LLM call — record the turn:
+# After the LLM call, record the turn:
 memory.add_message(session_id, "user", user_message)
 memory.add_message(session_id, "assistant", reply)
 ```
@@ -69,7 +80,7 @@ memory.add_message(session_id, "assistant", reply)
 The three calls above are the hot path. The rest of the API surface covers the lifecycle:
 
 - **Explicit writes:** `memory.add_memory(user_id, content, memory_type)` to add a fact, event, or procedure directly (instead of waiting for extraction).
-- **Mark useful:** `memory.touch(memory_id)` when a retrieved memory actually gets used — protects it from later eviction.
+- **Mark useful:** `memory.touch(memory_id)` when a retrieved memory actually gets used, which protects it from later eviction.
 - **Close the conversation:** `memory.end_session(session_id)` when the chat ends. Enables session-end summarisation and promotion.
 - **Background lifecycle workers:** `workers.consolidate(user_id)` merges near-duplicate episodics into one semantic memory; `workers.evict()` moves stale, never-touched memories to the audit table; `workers.summarize(session_id, llm)` rolls long sessions into a summary; `workers.dedupe_check(content, user_id)` is a near-duplicate probe to call before `add_memory`; `workers.extract_memories(session_id, llm)` distils the closed conversation into durable memories.
 
@@ -459,7 +470,7 @@ For wiring details see [`docs/INTEGRATION.md`](docs/INTEGRATION.md); for the sec
 
 ## About this project
 
-MemorySQL is a personal growth project. The goal was to gain hands-on SQL experience in the context of AI agents — specifically how far a relational database with the right schema and indexes can go as the long-term memory layer for an LLM, rather than reaching for a specialised vector database. The discipline is the contribution: schema rigour, real-data tests against a real Postgres + pgvector, and a clean SDK-agnostic interface.
+MemorySQL is a personal growth project. The goal was to gain hands-on SQL experience in the context of AI agents, specifically how far a relational database with the right schema and indexes can go as the long-term memory layer for an LLM, rather than reaching for a specialised vector database. The discipline is the contribution: schema rigour, real-data tests against a real Postgres + pgvector, and a clean SDK-agnostic interface.
 
 ## Acknowledgements / inspiration
 
