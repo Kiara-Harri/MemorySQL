@@ -8,6 +8,14 @@ MemorySQL is a small library that turns Postgres (with the [pgvector](https://gi
 
 There are two tiers. **Messages and sessions** hold the raw turns of the current conversation (short-term). **Memories** are the long-term store: each one is embedded as a vector, found again by similarity, merged when it duplicates something already saved, and aged out once it stops being used. Recall by meaning, plus that merging and ageing, is what makes this a memory layer and not a `messages` table you read back in time order.
 
+**Key features:**
+
+- **Short-term memory (chat history).** Each conversation turn is saved as a message in a session, and read back like a chat log: the last *N* turns, newest first.
+- **Semantic retrieval.** Long-term memories are stored as embedding vectors and recalled by meaning, the top *K* nearest by cosine similarity over an HNSW index, so a query returns what is *relevant*, not just what is *recent*.
+- **Recency and hybrid retrieval.** Retrieve purely by recency, purely by similarity, or a hybrid that blends both (a pre-tuned `0.7 * semantic + 0.3 * recency` weighting) when you want relevance anchored to the current conversation.
+- **Consolidation.** A background pass finds near-duplicate or closely related memories, merges them into one canonical memory, and raises its confidence, so the store does not fill up with restatements of the same fact.
+- **Eviction and aging.** Reading a memory marks it as used (`touch`); a background sweep then ages out memories that are never used, moving stale, untouched ones to an audit table instead of hard-deleting them, so you keep a record of what was pruned.
+
 The six public operations cover the whole loop:
 
 - **`add_memory`**: save a long-term fact / event / procedure (embedded as it goes in)
@@ -16,8 +24,6 @@ The six public operations cover the whole loop:
 - **`touch`**: mark a memory as used, which feeds ageing and eviction
 - **`add_message`**: add a turn to the short-term conversation buffer
 - **`end_session`**: close a conversation thread
-
-It is **not** an LLM SDK wrapper, not a replacement for a dedicated vector database, and not a hosted service. It is a library you run against your own Postgres.
 
 For most users, plug-and-play is all you need: install it, point it at a Postgres, and it works. Every layer is customisable if your use case demands it. You can swap the embedder, tune the retrieval weights, or adjust the consolidation policy, but none of it is required upfront.
 
